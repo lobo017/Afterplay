@@ -19,6 +19,14 @@
 // character position) where the browser provides them, and the time from the chosen file to the worker's reply; one line
 // "[diag] ..." is printed only when a window fails.
 //
+// The trace pass (measurement only, never gating, no environment variable needed): after the audit above has printed its
+// verdict, the same page repeats the pick sequence (choose the invented 16 MB file, wait for the dialog, cancel it) 8 times,
+// each under a Chromium trace. For every repetition it prints the longest main-thread task of the window: when it began
+// after the change event, its wall time, the thread's own CPU time (a thread time far below the wall time means the thread
+// was descheduled or blocked, not working), and the task's time by kind (script, style, layout, paint, GC, other). The
+// raw trace of a repetition is kept beside the log only when its longest task is 40 ms or more (at most 3 files, none over
+// 30 MB). PERF_TRACE_REPS=20 takes more repetitions (laptop measurements); the pass stops by itself after 100 s.
+//
 // Page load is reported apart and not counted: the browser's one-time audio start (the first AudioContext of a
 // process: 60-340 ms, not avoidable, built by the app in an idle moment after start-up) and its one-time font
 // start-up (~35-50 ms on the first layout of a cold process) happen there. What the tour covers: Play (a game with the bot, takeback), Review (opening it,
@@ -36,6 +44,7 @@ import { formatGb, formatProcesses, freeMemoryBytes, installCleanup, killAllChil
 import { browserLaunchOptions, skipStoryLanding } from './lib/browser.mjs';
 import { asBackupText, buildInventedBackups } from './lib/invented-backup.mjs';
 import { diagnoseTasks, restoreTimes } from './lib/task-diagnostics.mjs';
+import { analyzeWindow, formatRepLine, formatTraceTable, parseTraceEvents, repsToKeep } from './lib/trace-tasks.mjs';
 
 const PORT = Number(process.env.PERF_PORT || 4182);
 const BASE_URL = `http://127.0.0.1:${PORT}`;
@@ -46,6 +55,21 @@ const MAX_RUN_MS = Number(process.env.PERF_MAX_RUN_MS) || 20 * 60 * 1000;
 const LIMIT_MS = 50;
 const ONLY = process.env.PERF_TASKS_ONLY || '';
 const CPU_THROTTLE = Number(process.env.PERF_CPU_THROTTLE || 1);
+// The trace pass (see the header): repetitions, the longest it may run, and which raw traces are kept
+const TRACE_REPS = Number(process.env.PERF_TRACE_REPS) || 8;
+const TRACE_PASS_MAX_MS = 100_000;
+const TRACE_KEEP_FROM_MS = 40;
+const TRACE_KEEP_FILES = 3;
+const TRACE_KEEP_MAX_BYTES = 30_000_000;
+const TRACE_CATEGORIES = [
+  '-*',
+  'toplevel',
+  'devtools.timeline',
+  'disabled-by-default-devtools.timeline',
+  'v8.execute',
+  'v8',
+  'blink.user_timing',
+];
 
 const LOG_DIR = path.join('test-results', 'perf-logs');
 fs.mkdirSync(LOG_DIR, { recursive: true });
@@ -513,9 +537,89 @@ async function run() {
       for (const line of restoreLines) log(line);
     };
 
+    /**
+     * The trace pass: measurement only, run after the audit has printed its verdict. Nothing here sets the exit code or
+     * touches a window of the audit; a failure in it is printed and ignored.
+     */
+    const tracePass = async () => {
+      const startedAt = Date.now();
+      const reps = [];
+      const buffers = [];
+      const fileName = path.join('test-results', `perf-tasks-trace-${process.pid}-file.json`);
+      let tracing = false;
+      try {
+        fs.writeFileSync(fileName, asBackupText(buildInventedBackups().file));
+        log(`\n=== Trace pass (measurement only, ${TRACE_REPS} repetitions of the pick, cpu ${CPU_THROTTLE}x) ===`);
+        if (!(await page.getByTestId('btn-backup-restore').isVisible())) await page.getByTestId('btn-settings').click();
+        await page.getByTestId('btn-backup-restore').waitFor({ state: 'visible' });
+        await page.evaluate(() => {
+          document
+            .querySelector('[data-testid="backup-file-input"]')
+            .addEventListener('change', () => performance.mark('wc-pick-change'), true);
+        });
+        for (let i = 1; i <= TRACE_REPS; i++) {
+          if (Date.now() - startedAt > TRACE_PASS_MAX_MS) {
+            log(`[trace] stopped after ${i - 1} repetitions: the pass is limited to ${TRACE_PASS_MAX_MS / 1000} s`);
+            break;
+          }
+          await browser.startTracing(page, { categories: TRACE_CATEGORIES });
+          tracing = true;
+          await page.waitForTimeout(250);
+          const from = await page.evaluate(() => performance.now());
+          await page.getByTestId('backup-file-input').setInputFiles(fileName);
+          await page.getByTestId('btn-backup-confirm').waitFor({ state: 'visible', timeout: 30_000 });
+          await settle();
+          await page.evaluate(() => performance.mark('wc-trace-end'));
+          const buffer = await browser.stopTracing();
+          tracing = false;
+          const observerOver50 = await page.evaluate(
+            ([f, limit]) => window.__tour.tasks.filter((t) => t.start >= f && t.dur >= limit).length,
+            [from, LIMIT_MS],
+          );
+          await page.getByTestId('btn-backup-cancel').click();
+          await page.evaluate(() => performance.clearMarks());
+          await page.waitForTimeout(300);
+          let analysis = null;
+          let problem;
+          try {
+            analysis = analyzeWindow({
+              events: parseTraceEvents(buffer),
+              startMark: 'wc-pick-change',
+              endMark: 'wc-trace-end',
+            });
+            if (!analysis) problem = 'no main-thread task around the change event';
+          } catch (err) {
+            problem = err instanceof Error ? err.message : String(err);
+          }
+          reps.push({ analysis, problem, observerOver50 });
+          buffers.push(buffer);
+          log(formatRepLine(reps[reps.length - 1], i, TRACE_REPS));
+        }
+        for (const line of formatTraceTable(reps, `${CPU_THROTTLE}x`)) log(line);
+        const keep = repsToKeep(reps, { thresholdMs: TRACE_KEEP_FROM_MS, maxFiles: TRACE_KEEP_FILES });
+        for (const i of keep) {
+          const buffer = buffers[i];
+          if (buffer.length > TRACE_KEEP_MAX_BYTES) {
+            log(`[trace] rep ${i + 1}: raw trace not kept (${(buffer.length / 1e6).toFixed(1)} MB is over the cap)`);
+            continue;
+          }
+          const kept = LOG_PATH.replace(/\.log$/, `_trace-rep${i + 1}.json`);
+          fs.writeFileSync(kept, buffer);
+          log(`[trace] rep ${i + 1}: raw trace kept: ${path.resolve(kept)}`);
+        }
+        if (keep.length === 0) log(`[trace] no repetition reached ${TRACE_KEEP_FROM_MS} ms: no raw trace kept`);
+      } catch (err) {
+        log(`[trace] pass stopped, not part of the audit: ${err instanceof Error ? err.message : String(err)}`);
+        if (tracing) await browser.stopTracing().catch(() => undefined);
+      } finally {
+        fs.rmSync(fileName, { force: true });
+      }
+    };
+
     if (ONLY === 'restore') {
       await bigRestore();
       await report();
+      await tracePass();
       return;
     }
 
@@ -760,6 +864,7 @@ async function run() {
     await bigRestore();
 
     await report();
+    await tracePass();
   } finally {
     await Promise.race([browser?.close().catch(() => undefined), new Promise((r) => setTimeout(r, 10_000))]);
     server?.kill();
