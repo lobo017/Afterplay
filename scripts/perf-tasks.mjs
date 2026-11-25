@@ -27,6 +27,14 @@
 // raw trace of a repetition is kept beside the log only when its longest task is 40 ms or more (at most 3 files, none over
 // 30 MB). PERF_TRACE_REPS=20 takes more repetitions (laptop measurements); the pass stops by itself after 100 s.
 //
+// The quiet precondition (a measurement aid; no limit, window, measured interval or pass/fail rule changes): before the pick and
+// the restore window the harness waits until the page is quiet (no review queued or running, no read of the games store begun or
+// delivered for 2 s), at most 60 s each and 120 s for both; on a timeout the window runs anyway and the log says "quiet NOT
+// reached" (QUIET_TABLE lines). When a HARD window fails, one "[reread]" line and a "rereads" entry in the diagnostics JSON say
+// which reads of the games store were delivered inside it (offset from the start event, duration), how many reviews were queued,
+// how long since the last library change, and what the quiet wait said. The trace pass is skipped, with one line, when less
+// than 240 s of the run's limit are left. The logic is in scripts/lib/quiet-gate.mjs.
+//
 // Page load is reported apart and not counted: the browser's one-time audio start (the first AudioContext of a
 // process: 60-340 ms, not avoidable, built by the app in an idle moment after start-up) and its one-time font
 // start-up (~35-50 ms on the first layout of a cold process) happen there. What the tour covers: Play (a game with the bot, takeback), Review (opening it,
@@ -45,6 +53,13 @@ import { browserLaunchOptions, skipStoryLanding } from './lib/browser.mjs';
 import { asBackupText, buildInventedBackups } from './lib/invented-backup.mjs';
 import { diagnoseTasks, restoreTimes } from './lib/task-diagnostics.mjs';
 import { analyzeWindow, formatRepLine, formatTraceTable, parseTraceEvents, repsToKeep } from './lib/trace-tasks.mjs';
+import {
+  QUIET_PERIOD_MS,
+  formatRereadLine,
+  quietTimeoutMs,
+  rereadAttribution,
+  tracePassDecision,
+} from './lib/quiet-gate.mjs';
 
 const PORT = Number(process.env.PERF_PORT || 4182);
 const BASE_URL = `http://127.0.0.1:${PORT}`;
@@ -55,6 +70,11 @@ const MAX_RUN_MS = Number(process.env.PERF_MAX_RUN_MS) || 20 * 60 * 1000;
 const LIMIT_MS = 50;
 const ONLY = process.env.PERF_TASKS_ONLY || '';
 const CPU_THROTTLE = Number(process.env.PERF_CPU_THROTTLE || 1);
+// The quiet precondition of the restore windows (a measurement aid: no limit, window or pass/fail rule changes): before the pick
+// and the restore window the page has read no games for QUIET_PERIOD_MS (2 s) and has no review queued or running. At most 60 s
+// is waited for each (and 120 s for both, within the run's limit: scripts/lib/quiet-gate.mjs); then the window runs anyway and the
+// result says "quiet not reached". The wait is a window of its own (kind 'setup': printed, never counted), so a task in it is
+// not held against a HARD window or the verdict.
 // The trace pass (see the header): repetitions, the longest it may run, and which raw traces are kept
 const TRACE_REPS = Number(process.env.PERF_TRACE_REPS) || 8;
 const TRACE_PASS_MAX_MS = 100_000;
@@ -164,6 +184,7 @@ async function run() {
       3,
     );
   }
+  const runStartedAt = Date.now();
   installCleanup({
     log: logError,
     maxRunMs: MAX_RUN_MS,
@@ -193,6 +214,28 @@ async function run() {
     const page = await context.newPage();
     page.on('pageerror', (err) => logError('[page error]', err.message));
     await page.addInitScript(() => {
+      // For the quiet precondition: the page's own reads of the games store (when the last one began or ended, how many
+      // are open), seen from outside; the page's code is not touched and nothing is read from the result
+      window.__quiet = { last: 0, open: 0, log: [], changes: [], snaps: {} };
+      const nativeGetAll = window.IDBObjectStore.prototype.getAll;
+      window.IDBObjectStore.prototype.getAll = function (...args) {
+        const request = nativeGetAll.apply(this, args);
+        if (this.name === 'games') {
+          const reads = window.__quiet;
+          const record = { call: performance.now(), done: null };
+          reads.last = record.call;
+          reads.open += 1;
+          if (reads.log.length < 5000) reads.log.push(record);
+          const done = (failed) => {
+            reads.open -= 1;
+            reads.last = performance.now();
+            record.done = failed ? -1 : reads.last;
+          };
+          request.addEventListener('success', () => done(false), { once: true });
+          request.addEventListener('error', () => done(true), { once: true });
+        }
+        return request;
+      };
       window.__tour = { windows: [], tasks: [], open: null, marks: [] };
       new PerformanceObserver((list) => {
         for (const e of list.getEntries()) window.__tour.tasks.push({ start: e.startTime, dur: e.duration });
@@ -233,6 +276,11 @@ async function run() {
     await page.evaluate(() => {
       window.__tour.startupEnd = performance.now();
     });
+    // The library's change events, by time (for the [reread] line: the gap since the last one): the page's public listener, only a push
+    await page.evaluate(async () => {
+      const api = await window.__wizardChessLibraryReady;
+      api.library.onChange(() => window.__quiet.changes.push(performance.now()));
+    });
 
     /** Runs the steps of one flow; tasks that start inside it are attributed to it. */
     const flow = async (label, steps) => {
@@ -256,6 +304,61 @@ async function run() {
     // restores what "this device" already holds (the same library, records only it has, newer progress), then the
     // measured page chooses the file and presses Restore. Two windows, so a long task says which step it was in.
     const restoreLines = [];
+    /** The page is quiet: no review queued or running, no games read open, none begun or delivered for `quietMs`. */
+    const isQuiet = (quietMs) => {
+      const queue = window.__wizardChessLibrary?.queue;
+      const reads = window.__quiet;
+      if (!queue || !reads || queue.pending().length > 0 || reads.open > 0) return false;
+      return performance.now() - reads.last >= quietMs;
+    };
+    const quietResults = [];
+    let quietWaitedMs = 0;
+    /**
+     * Waits until the page is quiet (see QUIET_PERIOD_MS); a window of kind 'setup' covers the wait. Never fails the run. The
+     * time given is bounded (scripts/lib/quiet-gate.mjs): 60 s each, 120 s for both, and never into the run limit's reserve.
+     */
+    const awaitQuiet = async (before) => {
+      const from = await page.evaluate(() => performance.now());
+      const timeoutMs = quietTimeoutMs({
+        elapsedMs: Date.now() - runStartedAt,
+        maxRunMs: MAX_RUN_MS,
+        waitedSoFarMs: quietWaitedMs,
+      });
+      let reached;
+      if (timeoutMs > 0) {
+        try {
+          await page.waitForFunction(isQuiet, QUIET_PERIOD_MS, { timeout: timeoutMs, polling: 250 });
+          reached = true;
+        } catch {
+          reached = false;
+        }
+      } else {
+        reached = await page.evaluate(isQuiet, QUIET_PERIOD_MS);
+      }
+      const label = `setup: waiting until the page is quiet before the ${before} window (not a flow; not counted)`;
+      const state = await page.evaluate(
+        ([l, begin]) => {
+          const finish = performance.now();
+          window.__tour.windows.push({ label: l, start: begin, end: finish, kind: 'setup' });
+          return {
+            waitedMs: Math.round(finish - begin),
+            pending: window.__wizardChessLibrary?.queue.pending().length ?? 0,
+          };
+        },
+        [label, from],
+      );
+      quietWaitedMs += state.waitedMs;
+      const reason = timeoutMs > 0 ? `${state.pending} reviews still queued or running` : 'the wait budget was used up';
+      quietResults.push({ before, reached, waitedMs: state.waitedMs, ...(reached ? {} : { reason }) });
+      restoreLines.push(
+        reached
+          ? `[restore] quiet before the ${before} window: reached after ${state.waitedMs} ms (no review queued or running, no games read for ${QUIET_PERIOD_MS} ms)`
+          : `[restore] quiet NOT reached before the ${before} window after ${state.waitedMs} ms (${reason}): the window ran anyway`,
+      );
+      restoreLines.push(
+        `QUIET_TABLE cpu=${CPU_THROTTLE}x before=${before} reached=${reached} waitedMs=${state.waitedMs} pendingReviews=${state.pending}`,
+      );
+    };
     const bigRestore = async () => {
       const { file, local, expect } = buildInventedBackups();
       const fileText = asBackupText(file);
@@ -365,11 +468,26 @@ async function run() {
             }
           };
         });
+        // For the [reread] line: the reviews queued at each window's start event (a push of one object; nothing else)
+        await page.evaluate(() => {
+          const snap = () => ({
+            at: performance.now(),
+            pending: window.__wizardChessLibrary?.queue.pending().length ?? null,
+          });
+          document
+            .querySelector('[data-testid="backup-file-input"]')
+            .addEventListener('change', () => (window.__quiet.snaps.pick = snap()), true);
+          document
+            .querySelector('[data-testid="btn-backup-confirm"]')
+            .addEventListener('click', () => (window.__quiet.snaps.restore = snap()), true);
+        });
+        await awaitQuiet('pick');
         await flow(`settings: choose a ${fileMb} MB backup file (until the dialog is shown)`, async () => {
           await page.getByTestId('backup-file-input').setInputFiles(fileName);
           await page.getByTestId('btn-backup-confirm').waitFor({ state: 'visible', timeout: 300_000 });
           await settle();
         });
+        await awaitQuiet('restore');
         await flow(`settings: restore a ${fileMb} MB backup (Restore pressed until the result is shown)`, async () => {
           await page.getByTestId('btn-backup-confirm').click();
           await page.waitForFunction(() => window.__restore.done > 0, undefined, { timeout: 600_000, polling: 250 });
@@ -524,12 +642,27 @@ async function run() {
       });
       if (longTasks.length > 0 || process.env.PERF_TASKS_DIAG === '1') {
         const restoreStamps = await page.evaluate(() => window.__restore ?? null);
-        const diag = { cpu: CPU_THROTTLE, longTasks, restoreTimes: restoreTimes(restoreStamps) };
+        // Only when a window failed: the page's reads of the games store in each failed HARD window (nothing is computed otherwise)
+        const rereads =
+          over.length > 0
+            ? rereadAttribution({
+                windows: tour.windows,
+                failing: over,
+                ...(await page.evaluate(() => ({
+                  reads: window.__quiet.log,
+                  changes: window.__quiet.changes,
+                  snaps: window.__quiet.snaps,
+                }))),
+                quiet: quietResults,
+              })
+            : [];
+        const diag = { cpu: CPU_THROTTLE, longTasks, restoreTimes: restoreTimes(restoreStamps), rereads };
         fs.writeFileSync(LOG_PATH.replace(/\.log$/, '.json'), JSON.stringify(diag, null, 2));
         const failed = longTasks.filter((lt) => over.some((o) => Math.round(o.start) === lt.startMs));
         if (failed.length > 0 || process.env.PERF_TASKS_DIAG === '1') {
           log(`[diag] ${JSON.stringify({ cpu: CPU_THROTTLE, failedTasks: failed, restoreTimes: diag.restoreTimes })}`);
         }
+        for (const r of rereads) log(formatRereadLine(r));
       }
       log(`tasks of ${LIMIT_MS} ms or more after page load: ${over.length}`);
       log(over.length === 0 ? 'budgetPassed: true' : 'budgetPassed: false');
@@ -542,6 +675,11 @@ async function run() {
      * touches a window of the audit; a failure in it is printed and ignored.
      */
     const tracePass = async () => {
+      const decision = tracePassDecision({ elapsedMs: Date.now() - runStartedAt, maxRunMs: MAX_RUN_MS });
+      if (!decision.run) {
+        log(`\n${decision.line}`);
+        return;
+      }
       const startedAt = Date.now();
       const reps = [];
       const buffers = [];
