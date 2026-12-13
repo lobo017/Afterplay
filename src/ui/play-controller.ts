@@ -350,6 +350,7 @@ export class PlayController {
 
     this.mountLayout();
     this.infiniteAnalysisEnabled = this.settings.get().playLiveEval;
+    this.renderEvalBadge();
     this.unsubscribeSettings = this.settings.subscribe((next, prev) => this.applySettings(next, prev));
     this.unsubscribeProfile = this.profile.subscribe(() => {
       this.alignBotRatingToTimeClass();
@@ -1006,6 +1007,7 @@ export class PlayController {
     if (toggle && toggle.checked !== enabled) {
       toggle.checked = enabled;
     }
+    this.renderEvalBadge();
 
     if (!enabled) {
       this.cancelInfiniteAnalysis();
@@ -1053,9 +1055,7 @@ export class PlayController {
     if (this.pendingEvalRafId !== null) return;
     this.pendingEvalRafId = requestAnimationFrame(() => {
       this.pendingEvalRafId = null;
-      if (this.evalBadgeEl.textContent !== this.latestEvalText) {
-        this.evalBadgeEl.textContent = this.latestEvalText;
-      }
+      this.renderEvalBadge();
     });
   }
 
@@ -1066,9 +1066,19 @@ export class PlayController {
       cancelAnimationFrame(this.pendingEvalRafId);
       this.pendingEvalRafId = null;
     }
-    if (this.evalBadgeEl.textContent !== text) {
-      this.evalBadgeEl.textContent = text;
-    }
+    this.renderEvalBadge();
+  }
+
+  /**
+   * The eval pill. With Live evaluation off it shows "–": the score kept in `latestEvalText` is then the bot's own search
+   * score (takeback and the draw-offer rule use it), not something to show the player.
+   */
+  private renderEvalBadge(): void {
+    const on = this.infiniteAnalysisEnabled;
+    const text = on ? this.latestEvalText : '–';
+    const title = on ? "Evaluation (White's point of view)" : 'Live evaluation is off';
+    if (this.evalBadgeEl.textContent !== text) this.evalBadgeEl.textContent = text;
+    if (this.evalBadgeEl.title !== title) this.evalBadgeEl.title = title;
   }
 
   /**
@@ -1842,6 +1852,11 @@ export class PlayController {
 
   public getLatestEvalText(): string {
     return this.latestEvalText;
+  }
+
+  /** The evaluation stored with each ply of the game, in order (a new array). */
+  public getPlyEvalTexts(): string[] {
+    return this.plyHistory.map((s) => s.evalText);
   }
 
   public getBotEngine(): EngineClient {

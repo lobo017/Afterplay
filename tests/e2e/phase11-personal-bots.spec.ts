@@ -40,6 +40,7 @@ const mainLine = (page: Page) =>
       .getMainLine()
       .map((n) => n.san),
   );
+const plyEvals = (page: Page) => page.evaluate(() => window.__wizardChessPlay!.controller.getPlyEvalTexts());
 
 async function play(page: Page, from: string, to: string, pliesAfterReply: number): Promise<number> {
   await board(page).getByTestId(`square-${from}`).click();
@@ -71,7 +72,8 @@ test.describe('Phase 11 — personal bots: a preset bot with an opening book', (
     await expect(page.getByTestId('top-player-name')).toHaveText('Book Bot · Solid (1200)');
     await page.evaluate((ms) => window.__wizardChessPlay!.controller.setBotDelayRangeMs(ms, ms), THINK_MS);
     const evalBadge = page.getByTestId('live-eval-score');
-    const evalBefore = await evalBadge.textContent();
+    // Live evaluation is off by default: the pill shows no score
+    await expect(evalBadge).toHaveText('–');
 
     // 1. e4 h5: from the book, after the full think time, and the evaluation is left as it was
     const first = await play(page, 'e2', 'e4', 2);
@@ -79,14 +81,17 @@ test.describe('Phase 11 — personal bots: a preset bot with an opening book', (
     expect(await page.evaluate(() => window.__wizardChessPlay!.controller.wasLastBotMoveFromBook())).toBe(true);
     expect(await page.evaluate(() => window.__wizardChessPlay!.controller.getLastBotThinkTimeMs())).toBe(THINK_MS);
     expect(first).toBeGreaterThanOrEqual(THINK_MS - 600);
-    await expect(evalBadge).toHaveText(evalBefore ?? '');
+    // A book move has no search: the evaluation stored with it is the one before it (the start's +0.00)
+    expect(await plyEvals(page)).toEqual(['+0.00', '+0.00']);
+    await expect(evalBadge).toHaveText('–');
 
     // 2. d4 a5: still the book
     const second = await play(page, 'd2', 'd4', 4);
     expect(await mainLine(page)).toEqual(['e4', 'h5', 'd4', 'a5']);
     expect(await page.evaluate(() => window.__wizardChessPlay!.controller.wasLastBotMoveFromBook())).toBe(true);
     expect(second).toBeGreaterThanOrEqual(THINK_MS - 600);
-    await expect(evalBadge).toHaveText(evalBefore ?? '');
+    expect(await plyEvals(page)).toEqual(['+0.00', '+0.00', '+0.00', '+0.00']);
+    await expect(evalBadge).toHaveText('–');
 
     // 3. Nf3: out of book, so the engine plays as the usual 1200 bot
     await play(page, 'g1', 'f3', 6);

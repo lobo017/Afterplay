@@ -95,7 +95,7 @@ test.describe('Phase 3 — 2D Board, Play Mode vs Bot & Legacy Bug Regression Su
       if (badge) badge.textContent = '+0.45';
     });
     await page.getByTestId('btn-takeback').click();
-    await expect(page.getByTestId('live-eval-score')).toHaveText('+0.00');
+    await expect(page.getByTestId('live-eval-score')).toHaveText('–'); // Live evaluation is off by default: no score (the takeback restore with it on: play-eval-off.spec.ts)
     await expect(page.getByTestId('piece-e2')).toBeVisible();
 
     // -------------------------------------------------------------------------
