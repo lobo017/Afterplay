@@ -69,8 +69,8 @@ function cleanMoreAccounts(value: unknown): UserAccount[] {
 const yieldToEventLoop = () => new Promise<void>((resolve) => setTimeout(resolve, 0));
 
 /**
- * For this long after a library change, every `list()` shares one read of the games store. The screens that react to a
- * change (the games list after its 50 ms debounce, Today's puzzle sync and its unreviewed count) read within a few
+ * For this long after a library change, `listShared()` hands out one read of the games store. The screens that react to
+ * a change (the games list after its 50 ms debounce, Today's puzzle sync and its unreviewed count) read within a few
  * hundred ms of it, so one change costs one read instead of three.
  */
 export const SHARED_LIST_WINDOW_MS = 1000;
@@ -90,7 +90,7 @@ export class GameLibrary {
   private accounts: MyAccounts | null = null;
   private moreAccounts: UserAccount[] = [];
   private readonly accountListeners = new Set<() => void>();
-  /** Library changes emitted so far, and when the last one was (`now()`), for the shared read in `list()`. */
+  /** Library changes emitted so far, and when the last one was (`now()`), for the shared read in `listShared()`. */
   private changeCount = 0;
   private lastChangeAt = Number.NEGATIVE_INFINITY;
   private sharedList: SharedList | null = null;
@@ -120,7 +120,7 @@ export class GameLibrary {
 
   private emit(change: LibraryChange): void {
     if (change.added.length === 0 && change.updated.length === 0) return;
-    // Before the listeners run, so the reads they start share one read that already holds this change
+    // Before the listeners run, so the shared read they start already holds this change
     this.changeCount += 1;
     this.lastChangeAt = this.now();
     this.sharedList = null;
@@ -178,11 +178,18 @@ export class GameLibrary {
     await this.storage.setSetting(AUTO_ANALYZE_SETTING, on);
   }
 
-  /**
-   * Every stored game. Within `SHARED_LIST_WINDOW_MS` of a library change, all callers share one read of the store,
-   * begun at the first call after that change; each gets its own copy of the array. Otherwise every call reads the store.
-   */
+  /** Every stored game, read from the store now. */
   public list(): Promise<StoredGameRecord[]> {
+    return this.storage.listGames();
+  }
+
+  /**
+   * Every stored game, for a screen that reads because of a library change. Within `SHARED_LIST_WINDOW_MS` of a change,
+   * these callers share one read of the store, begun at the first call after that change; each gets its own copy of
+   * the array. Otherwise it reads the store like `list()`. A write made around the library (another tab) can be missed
+   * here until the window ends, so anything that is not a reaction to a change uses `list()`.
+   */
+  public listShared(): Promise<StoredGameRecord[]> {
     if (this.now() - this.lastChangeAt > SHARED_LIST_WINDOW_MS) {
       this.sharedList = null;
       return this.storage.listGames();
