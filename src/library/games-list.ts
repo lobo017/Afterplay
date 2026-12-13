@@ -504,8 +504,14 @@ export class GamesList {
   // ------------------------------------------------------------------ data
 
   /** Loads the list (first call) or reloads it. */
-  public async refresh(): Promise<void> {
-    this.records = await this.options.library.list();
+  public refresh(): Promise<void> {
+    return this.load(false);
+  }
+
+  /** `afterChange`: a reload because of a library change, which shares that change's read (`listShared`). */
+  private async load(afterChange: boolean): Promise<void> {
+    const library = this.options.library;
+    this.records = await (afterChange ? library.listShared() : library.list());
     this.loaded = true;
     const ids = new Set(this.records.map((r) => r.id));
     for (const id of [...this.selected]) if (!ids.has(id)) this.selected.delete(id);
@@ -520,7 +526,7 @@ export class GamesList {
     if (this.refreshTimer) return;
     this.refreshTimer = setTimeout(() => {
       this.refreshTimer = null;
-      void this.refresh();
+      void this.load(true);
     }, 50);
   }
 

@@ -1541,8 +1541,10 @@ export function mountAppShell(container: HTMLElement): {
     const drillStore = new DrillStore(storage);
     drills = drillStore;
     drillStore.onChange(() => void refreshTrainCount());
-    const syncPersonal = async (): Promise<void> => {
-      await puzzleStore.syncAll(await lib.list(), (id) => lib.getReview(id), lib.getUserAccounts());
+    // `afterChange`: Today's count after a library change, which shares that change's read of the games
+    const listGamesFor = (afterChange?: boolean) => (afterChange === true ? lib.listShared() : lib.list());
+    const syncPersonal = async (afterChange?: boolean): Promise<void> => {
+      await puzzleStore.syncAll(await listGamesFor(afterChange), (id) => lib.getReview(id), lib.getUserAccounts());
     };
     // A review saved for a game (from the list or the board) turns my errors into puzzles
     lib.onChange((change) => {
@@ -1551,7 +1553,7 @@ export function mountAppShell(container: HTMLElement): {
           const record = await lib.get(id);
           if (!record || !hasSavedReview(record)) return;
           await puzzleStore.syncReviewedGame(record, await lib.getReview(id), lib.getUserAccounts());
-          if (currentMode === 'train' && trainView === 'hub') await todayScreen?.refresh();
+          if (currentMode === 'train' && trainView === 'hub') await todayScreen?.refresh({ afterChange: true });
           void refreshTrainCount();
         })();
       }
@@ -1561,7 +1563,7 @@ export function mountAppShell(container: HTMLElement): {
       container: todayRootEl,
       store: puzzleStore,
       syncPersonal,
-      countUnanalyzed: async () => countUnreviewed(await lib.list()),
+      countUnanalyzed: async (afterChange) => countUnreviewed(await listGamesFor(afterChange)),
       drills: drillStore,
       onStartPuzzles: (mode) => void openPuzzles(mode),
       onStartDrill: (kind) => void startDrill(kind),

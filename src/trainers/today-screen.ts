@@ -9,10 +9,13 @@ export interface TodayScreenOptions {
   store: PuzzleStore;
   /** The repertoire, endgame and visualization trainers' cards: they feed the same schedule. */
   drills: DrillStore;
-  /** Brings personal puzzles up to date with the reviewed games before counting. */
-  syncPersonal: () => Promise<void>;
-  /** Games in the list without a review. */
-  countUnanalyzed: () => Promise<number>;
+  /**
+   * Brings personal puzzles up to date with the reviewed games before counting. `afterChange`: the count follows a
+   * library change, so the games may come from that change's shared read (`GameLibrary.listShared`).
+   */
+  syncPersonal: (afterChange?: boolean) => Promise<void>;
+  /** Games in the list without a review (`afterChange` as for `syncPersonal`). */
+  countUnanalyzed: (afterChange?: boolean) => Promise<number>;
   onStartPuzzles: (mode: PuzzleMode) => void;
   /** Opens a trainer on what is due in it. */
   onStartDrill: (kind: DrillKind) => void;
@@ -84,6 +87,8 @@ export class TodayScreen {
   private refreshing: Promise<void> | null = null;
   /** Another refresh was asked for while one was running. */
   private again = false;
+  /** Whether the pass that `again` asks for may share a change's read (see `refresh`). */
+  private againAfterChange = false;
   private last: TodaySummary | null = null;
   private lastDrills: DrillSummary | null = null;
 
@@ -179,17 +184,25 @@ export class TodayScreen {
       drills[c.kind].start.addEventListener('click', () => this.options.onStartDrill(c.kind));
   }
 
-  /** Re-counts everything (personal puzzles are synced with the reviewed games first). */
-  public refresh(): Promise<void> {
-    // A call that comes while a count is running (a release finished meanwhile) is not lost: it counts once more after
+  /**
+   * Re-counts everything (personal puzzles are synced with the reviewed games first). `afterChange`: the count is a
+   * reaction to a library change and may share that change's read of the games.
+   */
+  public refresh(options: { afterChange?: boolean } = {}): Promise<void> {
+    const afterChange = options.afterChange === true;
+    // A call that comes while a count is running (a release finished meanwhile) is not lost: it counts once more after,
+    // sharing the change's read only when every call that asked for it was a reaction to a change
     if (this.refreshing) {
+      this.againAfterChange = this.again ? this.againAfterChange && afterChange : afterChange;
       this.again = true;
       return this.refreshing;
     }
     this.refreshing = (async () => {
+      let pass = afterChange;
       do {
         this.again = false;
-        await this.doRefresh();
+        await this.doRefresh(pass);
+        pass = this.againAfterChange;
       } while (this.again);
     })().finally(() => {
       this.refreshing = null;
@@ -197,15 +210,15 @@ export class TodayScreen {
     return this.refreshing;
   }
 
-  private async doRefresh(): Promise<void> {
+  private async doRefresh(afterChange: boolean): Promise<void> {
     this.els.status.textContent = 'Updating…';
     this.root.setAttribute('data-state', 'loading');
     try {
-      await this.options.syncPersonal();
+      await this.options.syncPersonal(afterChange);
       const now = Date.now();
       const [summary, unanalyzed, drills] = await Promise.all([
         this.options.store.todaySummary(now),
-        this.options.countUnanalyzed(),
+        this.options.countUnanalyzed(afterChange),
         this.options.drills.summary(now),
       ]);
       this.last = summary;
