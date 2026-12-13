@@ -434,6 +434,58 @@ player's side only), so the Story can show accuracy and mistakes. The plan is "S
 - **The flake's numbers** (`phase8-insights.spec.ts:375` on webkit-iphone): on the branch 5 of 34 runs failed (gate 8 1 of 2, gate 9 1 of 2, 579671 1 of 10, 579870 2 of 20); on main (`79f06ee`) 1 of 32 (gate 577795 0 of 2, 579754 0 of 10, 579901 1 of 20). It failed on main with the same error, it was already on the known-flaky list, and it failed in gates 3 and 4. If the fix made no difference, a gap this size would come by chance about 11% of the time (one-sided Fisher), so these runs neither show nor rule out a small effect of the fix.
 - **Juno ends on 2026-12-18** (the course account); later gates need another machine.
 
+**Audit 2026-12-13, round 1: phone play fixes (plan approved 2026-12-13; not started; nothing committed, pushed or deployed).** Five problems, each reproduced on a local build of `0b4dd0d` with the sample link at 390x844. Full plan outside the repo: `~/.claude/plans/pasted-content-id-7d5a-plan-o-sorted-frost-of-7d105778-e7c1-4bd7-aab0-fb117b6088a7.md`.
+- **Build order and process.** Items in the order 3 → 5 → 4 → 2 → 1. Tests come first. After each item: its checks, the diff, then a stop for the owner's go. Frozen code is not touched: `review-game.ts`, `explain.ts`, `engine-client.ts`, `selectHumanLikeMove`, `hpc/history/`, the preset and the data files.
+- **Item 3, eval pill.** With Live evaluation off (the default), the pill shows "–" (title "Live evaluation is off") in the same 4.9rem slot. Today it shows the bot's own search score (`play-controller.ts:1326-1329`) and the takeback snapshot (`:1393`). The score is still kept internally, for takeback and the draw-offer rule. Files: `play-controller.ts` (`renderEvalBadge()`); new `tests/e2e/play-eval-off.spec.ts`.
+  - Edited assertion `phase3.spec.ts:98`: old `toHaveText('+0.00')`, new `toHaveText('–')`. Legacy Bug #6 with Live evaluation on is covered by the new spec, which calls `takeback()` and reads the pill in the same evaluate.
+  - Edited test `phase11-personal-bots.spec.ts:73-89` (decided 2026-12-13): Live evaluation stays off.
+    - A new read-only getter, `PlayController.getPlyEvalTexts()` (`plyHistory.map((s) => s.evalText)`, a new array), shows that a book move stores no score of its own.
+    - Old: `const evalBefore = await evalBadge.textContent();` at :74, and `await expect(evalBadge).toHaveText(evalBefore ?? '');` at :82 and :89.
+    - New: `await expect(evalBadge).toHaveText('–');` at the start; after the first book reply `expect(await plyEvals(page)).toEqual(['+0.00', '+0.00']);` plus the "–" check; after the second `expect(await plyEvals(page)).toEqual(['+0.00', '+0.00', '+0.00', '+0.00']);` plus the "–" check.
+    - `plyEvals` is a spec-local helper that calls the getter. The rest of the test is unchanged.
+- **Item 5, resign confirm.** The ⋯ menu's Resign item opens an inline `role="alertdialog"` (`resign-confirm`, reusing `.wc-confirm-end`) in place of the action row. It reads "Resign this game?" with Keep playing (focused) and Resign. Esc means Keep playing. The clock keeps running. The dialog is hidden if the game ends while it is open. `controller.resign()` stays immediate, since 8 specs and 3 perf scripts call it. New `tests/e2e/phone-resign-confirm.spec.ts`.
+  - Edited test `phase6b-play.spec.ts:163-165`: two lines added between the `btn-resign` click and the "White resigned" check: `await expect(page.getByTestId('resign-confirm')).toBeVisible();` and `await page.getByTestId('btn-resign-confirm').click();`. The assertions at :147, :165, :166 and :167 are unchanged.
+- **Item 4, premove cancel.** A tap (any pointer type, owner's decision) on a square holding none of my pieces, when it is not a premove target, clears the queue.
+  - Exception: with a full queue, a tap on the selected piece's target by geometry is a refused add and keeps the queue. Without it `phase3-premoves.spec.ts:419-436` (max premoves 1) would fail.
+  - Tapping my own piece still selects it.
+  - A status chip reads "Premove queued · Cancel" (or "N premoves queued · Cancel"); the button is at least 44 px. The renderer gets a new `onPremovesChange` option.
+  - **The chip never hides "Thinking…":** at 375 px either the chip sits beside the banner, or it reads "Thinking… · Cancel premove" while the bot thinks. Both are measured, one is picked, and the choice and the widths are recorded here.
+  - Files: `src/render/board-renderer.ts`, `play-controller.ts`, `main.css`; new `tests/e2e/phone-premove-cancel.spec.ts`.
+- **Item 2, phone layout.** Scroll to the top when a game starts or is restored, and when switching to Play (`setMode`). Up to 760 px:
+  - Play and its confirm stick above the bottom nav (`position: sticky`; `.wc-panel-inner` loses `overflow: hidden` up to 960 px).
+  - The board column is capped by viewport height (`100dvh` minus the fixed rows). There is no change at 844 tall.
+  - matchMedia moves the action row, game-over row and resign confirm to just after the status line, and the tabs follow below. This mirrors the Review panel's node moves; there is no CSS `order`.
+  - The status header has a fixed min-height.
+  - Widths of 761–960 px are not changed.
+  - New `tests/e2e/phone-play-layout.spec.ts`, at 390x844 and 375x667.
+  - **Risk:** webkit-iphone's default viewport is 390x664, so its tests get a board of about 340 px instead of 374.
+- **Item 1, save and restore the live game.** One localStorage key, `wc.liveGame.v1`. Why:
+  - It is synchronous, so a write on `pagehide` or a hidden page finishes before iOS suspends or kills the page.
+  - It can be read before the first frame.
+  - It stays out of the JSON backup.
+
+  Details:
+  - **The record:** moves with per-ply clocks and eval, both clocks charged to the save moment, the bot (name, named bot, class, style, rating), my side, hints left and their log, the takebacks switch, and think time. There is no "takebacks left" count in the app, so the switch is saved. Premoves are not saved.
+  - **When it is written:** after every ply, takeback and hint, deferred off the move's frame. Synchronously on `pagehide` and `visibilitychange→hidden`.
+  - **Restore:** into the game view, paused, with the "Paused · Resume" chip. My first move or Resume starts the clocks.
+  - **Clear:** `startNewGame` (abandon) and a takeback to 0 clear it. A finished game becomes `ended: {pgn}` and is cleared once the library save resolves; at the next open it is delivered again if it was missing.
+  - **Opening screen:** with a saved game the app opens on Play unless the URL names a screen (owner's decision).
+  - Files: new `src/ui/live-game.ts` and `tests/unit/live-game.test.ts`; `play-controller.ts`, `app.ts`, `activity.ts`, `pwa.ts`; new `tests/e2e/phone-live-game.spec.ts`; new tests in `phase8-offline.spec.ts` and `phase11-bots-update.spec.ts`.
+- **Decision, updates (2026-12-13):** a paused game does not count as in progress for the update rule or for the bots-only update. "Paused" means restored and not yet resumed, or paused on a hidden page.
+  - `isGameRunning()` replaces `isGameInProgress()` in `registerActivity('game')` and `isBusy`.
+  - The synchronous save runs before the update: `registerBeforeReload` in `activity.ts`, called by `applyUpdate()` and before `checkBotsUpdate`.
+  - A running game still holds back both. The `phase8-offline.spec.ts:295` test is unchanged. For the bots-only update with a running game, the existing unit tests with `isBusy: true` are enough; there is no e2e test.
+  - A game whose last save failed counts as running.
+  - A restored game keeps its own bot until it ends, so a bots-only update does not rename or re-rate it.
+- **Decision, a free pause against the bot (2026-12-13):** a timed game pauses on `visibilitychange→hidden`, after the synchronous save. The bot's search is cancelled and runs after Resume. On return the game shows "Paused · Resume". Untimed games are unchanged. Test: hidden 5 s, then visible; both clocks unchanged, the chip shown, Resume starts the clock.
+- **Gate (decided 2026-12-13):** Juno ends 2026-12-18. If the round cannot be gated by 2026-12-17, items 3, 5, 4 and 2 ship as one release, and item 1 (with the pause and the update change) waits for a later gate.
+- **Archiving:** this file is over its length limit. Moving older entries to `docs/progress/` is a separate docs-only commit at the end of the round.
+- **Risks:**
+  - perf budgets: the premove frame, and the save off the frame. `perf:drag`, `perf:tasks` and `perf:memory` are run for the round.
+  - two tabs playing at once: the last write wins (a known limit).
+  - existing tests that reload mid-game: checked before writing item 1.
+  - existing premove and layout tests, named in the plan.
+
 ## Open items from earlier phases
 
 - **Library re-read: 3 full reads per library change, 8 call sites.** `library.list()` / `storage.listGames()` read all games for: the games list `refresh` (always subscribed, 50 ms debounce), Today `syncPersonal`, Today `countUnanalyzed`, the Insights view (`insights-view.ts`), Story (`story/view.ts`), the guess-the-move games list (`app.ts`), the history-puzzle file loader, and `exportBackupJson`. One change makes three of them at about 60 to 75 ms each at 1x (160 to 230 ms at 2x). Plan: coalesce them (one read per change shared by the screens that need it), then read in yielding batches, before sync phase 1 (which raises changes in bursts). **Step 1 done (gate 9, `934dbfd`):** the three change-driven reads share one read (`listShared()`); the yielding-batch read is still to do, since one read is still one task of about 40 to 80 ms at 1x.
