@@ -4521,6 +4521,34 @@ select.wc-select option {
   min-height: 2.6rem;
 }
 
+/* The same confirm as a bar in the action row's box (Play's resign confirm): the panel foot's padding and top border,
+   one row, buttons as tall as the action buttons, so nothing moves when it opens */
+.wc-panel-foot.wc-confirm-bar {
+  flex-direction: row;
+  align-items: center;
+  padding: 0.85rem 1.15rem;
+  border: none;
+  border-top: 1px solid rgba(239, 68, 68, 0.4);
+  border-radius: 0;
+}
+
+.wc-confirm-bar-text {
+  flex: 1;
+  min-width: 0;
+  line-height: 1.25;
+}
+
+.wc-confirm-bar .wc-confirm-end-actions {
+  flex: none;
+}
+
+.wc-confirm-bar .wc-confirm-end-actions .wc-btn {
+  flex: none;
+  min-height: 2.9rem;
+  font-size: 0.92rem;
+  white-space: nowrap;
+}
+
 /* A real checkbox drawn as a switch */
 .wc-switch-input {
   appearance: none;
@@ -5606,7 +5634,8 @@ label.wc-setting-row {
     padding: 0.85rem;
   }
 
-  .wc-panel-foot {
+  .wc-panel-foot,
+  .wc-panel-foot.wc-confirm-bar {
     padding: 0.7rem 0.85rem;
   }
 

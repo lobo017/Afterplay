@@ -162,6 +162,8 @@ test.describe('Phase 6b — Play', () => {
     await expect.poll(() => plies(page), { timeout: 15_000 }).toBe(2);
     await page.getByTestId('play-menu').click();
     await page.getByTestId('btn-resign').click();
+    await expect(page.getByTestId('resign-confirm')).toBeVisible();
+    await page.getByTestId('btn-resign-confirm').click();
     await expect(page.getByTestId('game-status-banner')).toContainText('White resigned');
     await expect(page.getByTestId('game-over-actions')).toBeVisible();
     await expect(page.getByTestId('play-actions')).toBeHidden();

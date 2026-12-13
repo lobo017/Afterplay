@@ -245,6 +245,8 @@ export class PlayController {
   private maxPremoves: number;
 
   private gameOver = false;
+  /** The ⋯ menu's Resign asks first: its confirm is open in place of the action row. */
+  private resignConfirmOpen = false;
   private gameStartedAt = Date.now();
   private readonly onGameFinished: ((game: FinishedPlayGame) => void) | undefined;
   private gameResult: GameTermination = '*';
@@ -282,6 +284,7 @@ export class PlayController {
   private hintBtnEl!: HTMLButtonElement;
   private takebackBtnEl!: HTMLButtonElement;
   private hintsLogEl!: HTMLElement;
+  private resignConfirmEl!: HTMLElement;
 
   constructor(options: PlayControllerOptions) {
     this.container = options.container;
@@ -541,6 +544,13 @@ export class PlayController {
                 <button type="button" class="wc-btn wc-btn-secondary wc-btn-action" data-testid="btn-takeback">${icon('undo')}<span class="wc-btn-text">Takeback</span></button>
                 <button type="button" class="wc-btn wc-btn-secondary wc-btn-icon" data-testid="btn-flip-board" title="Flip board (F)" aria-label="Flip board">${icon('flip')}</button>
               </div>
+              <div class="wc-panel-foot wc-confirm-end wc-confirm-bar" data-testid="resign-confirm" role="alertdialog" aria-label="Resign this game?" hidden>
+                <span class="wc-confirm-bar-text">Resign this game?</span>
+                <div class="wc-confirm-end-actions">
+                  <button type="button" class="wc-btn wc-btn-secondary" data-testid="btn-resign-keep">Keep playing</button>
+                  <button type="button" class="wc-btn wc-btn-danger" data-testid="btn-resign-confirm">Resign</button>
+                </div>
+              </div>
               <div class="wc-panel-foot wc-action-bar" data-testid="game-over-actions" hidden>
                 <button type="button" class="wc-btn wc-btn-primary wc-btn-lg wc-grow" data-testid="btn-review-game">${icon('review')}Review this game</button>
                 <button type="button" class="wc-btn wc-btn-secondary wc-btn-lg" data-testid="btn-game-over-new">New game</button>
@@ -587,6 +597,7 @@ export class PlayController {
     this.hintBtnEl = q('btn-hint');
     this.takebackBtnEl = q('btn-takeback');
     this.hintsLogEl = q('hints-used-badge');
+    this.resignConfirmEl = q('resign-confirm');
     this.panelEl = q('play-panel');
 
     this.menu = new Menu(
@@ -620,7 +631,7 @@ export class PlayController {
           icon: 'flag',
           danger: true,
           separatorBefore: true,
-          onSelect: () => this.resign(),
+          onSelect: () => this.requestResign(),
         },
       ],
       { testId: 'play-menu', label: 'More game actions' },
@@ -844,6 +855,21 @@ export class PlayController {
       this.startNewGame(this.pendingStartOptions),
     );
     q<HTMLButtonElement>('btn-back-to-game').addEventListener('click', () => this.showPanelView('game'));
+
+    // The resign confirm: Keep playing or Escape closes it, Resign ends the game
+    q<HTMLButtonElement>('btn-resign-keep').addEventListener('click', () => this.closeResignConfirm());
+    q<HTMLButtonElement>('btn-resign-confirm').addEventListener('click', () => {
+      this.resign();
+      // Safari does not focus a tapped button (focus has left the confirm by now), so the move is made here too
+      q<HTMLButtonElement>('btn-review-game').focus({ preventScroll: true });
+    });
+    this.resignConfirmEl.addEventListener('keydown', (e) => {
+      if (e.key !== 'Escape') return;
+      // Only this closes: the board's Escape (premoves, selection) is not for this key press
+      e.preventDefault();
+      e.stopPropagation();
+      this.closeResignConfirm();
+    });
 
     const slider = q<HTMLInputElement>('slider-bot-rating');
     slider.addEventListener('input', () => {
@@ -1110,6 +1136,7 @@ export class PlayController {
     this.sideUndecided = false;
     this.hintsRemaining = this.maxHintsPerGame;
     this.gameOver = false;
+    this.resignConfirmOpen = false;
     this.gameStartedAt = Date.now();
     this.gameResult = '*';
     this.gameStatusText = `${this.adapter.turn() === 'w' ? 'White' : 'Black'} to move`;
@@ -1477,6 +1504,24 @@ export class PlayController {
     return record;
   }
 
+  /**
+   * The ⋯ menu's Resign: asks first, with a confirm in place of the action row (Keep playing has focus). The game and
+   * its clock go on while it is open. `resign()` itself stays immediate.
+   */
+  public requestResign(): void {
+    if (this.gameOver) return;
+    this.resignConfirmOpen = true;
+    this.updateControlsDisabledState();
+    this.container.querySelector<HTMLElement>('[data-testid="btn-resign-keep"]')?.focus();
+  }
+
+  private closeResignConfirm(): void {
+    if (!this.resignConfirmOpen) return;
+    this.resignConfirmOpen = false;
+    this.updateControlsDisabledState();
+    this.menu.button.focus();
+  }
+
   public resign(): void {
     if (this.gameOver) return;
     this.cancelInFlightBotSearch();
@@ -1791,11 +1836,19 @@ export class PlayController {
     this.takebackBtnEl.disabled = !this.allowTakebacks || this.plyHistory.length === 0;
     this.menu.setDisabled('draw', this.gameOver);
     this.menu.setDisabled('resign', this.gameOver);
-    // Game over: Review this game takes the action bar's place
+    // Game over: Review this game takes the action bar's place. The resign confirm, while open, takes it too, and a
+    // game that ends while it is open (resigned, mate, flag, draw) closes it.
+    if (this.gameOver) this.resignConfirmOpen = false;
     const over = this.container.querySelector<HTMLElement>('[data-testid="game-over-actions"]');
     const actions = this.container.querySelector<HTMLElement>('[data-testid="play-actions"]');
+    const confirmHadFocus = this.resignConfirmEl.contains(document.activeElement);
     if (over) over.hidden = !this.gameOver;
-    if (actions) actions.hidden = this.gameOver;
+    if (actions) actions.hidden = this.gameOver || this.resignConfirmOpen;
+    this.resignConfirmEl.hidden = !this.resignConfirmOpen;
+    // Focus in a confirm that the game's end just hid moves to the row that replaced it, not to the page
+    if (confirmHadFocus && this.gameOver) {
+      this.container.querySelector<HTMLElement>('[data-testid="btn-review-game"]')?.focus({ preventScroll: true });
+    }
     setTextIfChanged(this.hintsLogEl, `${this.hintsLog.length} hint${this.hintsLog.length === 1 ? '' : 's'} used`);
   }
 
