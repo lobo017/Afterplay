@@ -5741,6 +5741,114 @@ label.wc-setting-row {
   }
 }
 
+/* Phones: Play fits between the top bar and the bottom nav (audit 2026-12-13, round 1, item 2).
+   - The game's action row (or the resign confirm, or the game-over row) follows my player bar (play-controller.ts
+     moves the nodes), as a plain 44 px row of buttons.
+   - The board column is capped by the screen's height, so the two player bars, the action row and the status header
+     all fit above the nav. The waiting board (the New game card) has the same cap, so it does not jump on Play. On a
+     tall phone (844 px) the cap is wider than the screen and changes nothing.
+   - The New game card's Play button (and the "ends the game" confirm in its place) stays above the nav while the card
+     scrolls under it. */
+@media (max-width: 760px) {
+  .wc-play-layout {
+    --wc-play-bar-h: 2.6rem;
+    --wc-play-gap: 0.3rem;
+    --wc-play-row-h: 2.75rem;
+    --wc-play-header-h: calc(2.75rem + 0.3rem + 2px);
+    /* The top bar, the nav, the page's top padding, both bars, three gaps (board, my bar, the action row), the action
+       row, the gap to the panel, its border, the header's margin and the header itself, plus 2 px to spare. A short
+       landscape screen keeps an 18rem board (and scrolls). */
+    --wc-play-board-cap: max(
+      18rem,
+      calc(
+        100dvh - env(safe-area-inset-top, 0px) - env(safe-area-inset-bottom, 0px) - 3.25rem - 4.1rem - 0.5rem - 2 *
+          var(--wc-play-bar-h) - 3 * var(--wc-play-gap) - var(--wc-play-row-h) - 2 * var(--wc-play-gap) - 1px -
+          var(--wc-play-header-h) - 2px
+      )
+    );
+  }
+
+  .wc-play-layout .wc-board-column {
+    gap: var(--wc-play-gap);
+    max-width: var(--wc-play-board-cap);
+    justify-self: center;
+  }
+
+  .wc-play-layout .wc-player-bar {
+    height: var(--wc-play-bar-h);
+    padding-top: 0;
+    padding-bottom: 0;
+  }
+
+  .wc-play-layout .wc-board-frame {
+    padding: 0.2rem;
+  }
+
+  /* The game's rows under my bar: buttons only, no panel foot around them */
+  .wc-board-column > .wc-panel-foot {
+    height: var(--wc-play-row-h);
+    padding: 0;
+    border: 0;
+    background: none;
+  }
+
+  .wc-board-column > .wc-panel-foot .wc-btn {
+    height: var(--wc-play-row-h);
+    min-height: 0;
+  }
+
+  .wc-board-column > .wc-panel-foot .wc-btn-icon {
+    width: var(--wc-play-row-h);
+  }
+
+  /* The resign confirm keeps its red tint, with an edge that takes no height */
+  .wc-board-column > .wc-panel-foot.wc-confirm-bar {
+    padding: 0 0 0 0.75rem;
+    border-radius: 0.65rem;
+    box-shadow: inset 0 0 0 1px rgba(239, 68, 68, 0.4);
+    background: rgba(239, 68, 68, 0.08);
+  }
+
+  /* The New game card shows no game rows */
+  .wc-play-layout:has(> .wc-play-panel[data-view='setup']) > .wc-board-column > .wc-panel-foot {
+    display: none;
+  }
+
+  /* In a game the panel starts just under the action row */
+  .wc-play-layout:has(> .wc-play-panel[data-view='game']) {
+    row-gap: var(--wc-play-gap);
+  }
+
+  .wc-play-panel .wc-status-header {
+    margin-top: var(--wc-play-gap);
+  }
+
+  /* overflow: hidden would make the panel the sticky foot's scroller (sticky would do nothing); clip still rounds the
+     corners but is no scroller. Older browsers without clip show the corners square. */
+  .wc-play-panel .wc-panel-inner {
+    overflow: visible;
+    overflow: clip;
+  }
+
+  .wc-play-panel .wc-panel-foot-stack {
+    position: sticky;
+    bottom: calc(4.1rem + env(safe-area-inset-bottom, 0px));
+    z-index: 3;
+    /* Opaque: the panel's colour, solid, under the foot's own shade */
+    background: linear-gradient(rgba(9, 11, 16, 0.55), rgba(9, 11, 16, 0.55)), rgb(15, 18, 26);
+  }
+
+  /* The "ends the game" confirm's buttons: touch size (44 px; 2.6rem elsewhere) */
+  .wc-play-panel .wc-panel-foot-stack .wc-confirm-end-actions .wc-btn {
+    min-height: 2.75rem;
+  }
+
+  /* A control focused on the card is scrolled clear of the sticky Play button as well as the nav */
+  html:has(.wc-play-panel[data-view='setup']) {
+    scroll-padding-bottom: calc(9rem + env(safe-area-inset-bottom, 0px));
+  }
+}
+
 /* Phones: Review */
 @media (max-width: 760px) {
   .wc-review-toolbar {

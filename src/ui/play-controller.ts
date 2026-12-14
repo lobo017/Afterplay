@@ -53,6 +53,7 @@ import { Menu } from './components/menu';
 import { Tabs, tabListHtml, tabPanelAttrs } from './components/tabs';
 import { bindChoiceGroups, chipsHtml, segmentedHtml, setChoice, switchRowHtml } from './components/controls';
 import { tapWordLower } from './pointer-words';
+import { phoneLayoutQuery, scrollPageToTopOnPhone } from './phone-layout';
 
 export interface HintUsageRecord {
   ply: number;
@@ -286,6 +287,8 @@ export class PlayController {
   private takebackBtnEl!: HTMLButtonElement;
   private hintsLogEl!: HTMLElement;
   private resignConfirmEl!: HTMLElement;
+  /** The game's action rows (actions, resign confirm, game over), in page order: on a phone they follow my player bar. */
+  private actionRowEls: HTMLElement[] = [];
   /** "Thinking… · Cancel premove" in the status header while premoves are queued (a touch screen's way to cancel them). */
   private premoveChip!: StatusChip;
   private premoveCount = 0;
@@ -653,9 +656,30 @@ export class PlayController {
       { testId: 'play-menu', label: 'More game actions' },
     );
 
+    this.actionRowEls = [q('play-actions'), this.resignConfirmEl, q('game-over-actions')];
     this.bindUiControls();
     this.renderCustomBots();
     this.renderNewGameCard();
+    this.placeActionRows();
+    phoneLayoutQuery()?.addEventListener('change', () => this.placeActionRows());
+  }
+
+  /**
+   * On a phone the game's action rows sit right after my player bar, above the Moves / Analysis tabs, so they are on
+   * screen with the board; wider, at the panel's foot. The nodes move (not CSS `order`), so Tab follows the screen.
+   * Focus inside a moved row stays where it was.
+   */
+  private placeActionRows(): void {
+    const phone = phoneLayoutQuery()?.matches ?? false;
+    const anchor = phone
+      ? this.container.querySelector<HTMLElement>('[data-testid="player-bar-bottom"]')
+      : this.container.querySelector<HTMLElement>('[data-testid="game-view"] > .wc-panel-body');
+    if (!anchor || anchor.nextElementSibling === this.actionRowEls[0]) return;
+    const focused = this.actionRowEls.find((el) => el.contains(document.activeElement))
+      ? (document.activeElement as HTMLElement)
+      : null;
+    anchor.after(...this.actionRowEls);
+    if (focused && document.activeElement !== focused) focused.focus({ preventScroll: true });
   }
 
   /** Which view the side panel shows. `byUser`: opened from the menu, so moves don't leave it. */
@@ -1168,6 +1192,8 @@ export class PlayController {
 
     this.showPanelView('game');
     this.updateAllHud();
+    // A phone shows the new game from the top of the page: the bars, the board, the status and the actions
+    scrollPageToTopOnPhone();
 
     // If the side to move is the bot, start the clock and trigger the bot's move
     if (this.adapter.turn() !== this.playerColor) {

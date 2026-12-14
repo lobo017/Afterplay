@@ -2,6 +2,7 @@ import { DevOverlayController } from './ui/dev-overlay';
 import { lazy, lazyProxy, whenIdle } from './ui/lazy';
 import { SettingsPanel } from './ui/settings-panel';
 import { InstallGuide, preventIosFocusZoom, readInstallEnvironment } from './ui/install-guide';
+import { scrollPageToTopOnPhone } from './ui/phone-layout';
 import { describePersistence, requestPersistentStorage } from './storage/persistence';
 import {
   describeEngineProfile,
@@ -1024,6 +1025,8 @@ export function mountAppShell(container: HTMLElement): {
         train: trainRootEl,
       };
       workspaceHostEl.replaceChildren(roots[mode]);
+      // Back on Play, a phone shows the game (or the New game card) from the top, not where another screen was scrolled
+      if (mode === 'play') scrollPageToTopOnPhone();
       if (mode === 'games') {
         // Back on the Story (from a game opened from a card, or any other screen): the same place as before
         if (gamesTabs?.getSelected() === 'story') storyView?.restorePosition();
