@@ -62,6 +62,11 @@ export interface BoardRendererOptions {
   onSquareEdit?: (square: Square) => boolean;
   onAnnotationsChange?: (arrows: PgnArrowAnnotation[], highlights: PgnHighlightAnnotation[]) => void;
   onFlipChange?: (flipped: boolean) => void;
+  /**
+   * The number of queued premoves changed (added, played, cancelled or cleared). Called in the same task as the
+   * change, so in the frame where the bot's move plays a premove: write to the page here, never read layout.
+   */
+  onPremovesChange?: (count: number) => void;
 }
 
 interface ActiveDragState {
@@ -467,6 +472,9 @@ export class BoardRenderer {
   private onAnnotationsChangeCallback:
     ((arrows: PgnArrowAnnotation[], highlights: PgnHighlightAnnotation[]) => void) | undefined;
   private onFlipChangeCallback: ((flipped: boolean) => void) | undefined;
+  private onPremovesChangeCallback: ((count: number) => void) | undefined;
+  /** The queue length last reported to `onPremovesChange`, so it is called only when the length changes. */
+  private reportedPremoveCount = 0;
 
   constructor(parent: HTMLElement, options?: BoardRendererOptions) {
     this.container = parent;
@@ -490,6 +498,7 @@ export class BoardRenderer {
     this.onSquareEditCallback = options?.onSquareEdit;
     this.onAnnotationsChangeCallback = options?.onAnnotationsChange;
     this.onFlipChangeCallback = options?.onFlipChange;
+    this.onPremovesChangeCallback = options?.onPremovesChange;
 
     // Outer carved cathedral frame
     this.frameEl = document.createElement('div');
@@ -1231,12 +1240,38 @@ export class BoardRenderer {
       return;
     }
 
-    // Clicked an empty or opponent square that isn't a target: clear the selection.
-    // Queued premoves stay; right-click or Escape clears them.
+    // A tap or click on an empty or opponent square that isn't a target puts the selected piece down and cancels the
+    // queued premoves (a touch screen has neither right-click nor Escape). The exception: with the queue full, a tap on
+    // one of the selected piece's premove squares is a premove the queue refused, and the queue stays.
+    const refusedPremove = this.isRefusedPremoveTap(sq);
     this.selectedSquare = null;
     this.premoveTargets = [];
+    if (this.premoves.length > 0 && !refusedPremove) {
+      this.clearPremoves();
+      return;
+    }
     this.syncOverlay();
   };
+
+  /**
+   * Whether a tap on `sq` is a premove the full queue refused: a piece is selected for a premove and `sq` is one of
+   * its destinations by piece geometry, but the queue is at its maximum (so no targets were offered).
+   */
+  private isRefusedPremoveTap(sq: Square): boolean {
+    const from = this.selectedSquare;
+    if (!from || from === sq || !this.enablePremoves || this.premoves.length < this.maxPremoves) return false;
+    const piece = this.pieceAt(from);
+    if (!piece || piece.color === this.adapter.turn() || !this.canInteractWithColor(piece.color)) return false;
+    return computePremoveTargetsOnSquares(this.displaySquares, from, piece.color).includes(sq);
+  }
+
+  /** Tells `onPremovesChange` the queue's length, when it differs from the last one reported. */
+  private reportPremoveCount(): void {
+    const count = this.premoves.length;
+    if (count === this.reportedPremoveCount) return;
+    this.reportedPremoveCount = count;
+    this.onPremovesChangeCallback?.(count);
+  }
 
   /** With a piece selected, plays (or premoves) it to `sq` when that is one of its targets. */
   private tryCompleteSelectedMove(sq: Square): boolean {
@@ -1898,6 +1933,7 @@ export class BoardRenderer {
       keepElement: keepDrag && drag ? drag.element : null,
     });
     this.syncOverlay();
+    this.reportPremoveCount();
   }
 
   /**
@@ -2118,6 +2154,7 @@ export class BoardRenderer {
       keepElement: dragContinues && drag ? drag.element : null,
     });
     this.syncOverlay();
+    this.reportPremoveCount();
   }
 
   public setFlipped(flipped: boolean): void {

@@ -1245,6 +1245,73 @@ html.wc-resizing-board * {
   font-variant-numeric: tabular-nums;
 }
 
+/* A status chip (src/ui/components/status-chip.ts): "Thinking… · Cancel premove" in the premove green, its button a
+   full 44 px touch target. The header keeps the chip's height whether it shows or not, so nothing moves. Its widest
+   text, "Thinking… · Cancel premove" (191.6 px), leaves 21.8 px beside the eval pill on a 375 px phone. */
+.wc-status-chip {
+  display: flex;
+  align-items: center;
+  flex: none;
+  min-width: 0;
+  height: 2.75rem;
+  padding-left: 0.6rem;
+  border-radius: 0.5rem;
+  background: rgba(16, 185, 129, 0.14);
+  border: 1px solid rgba(52, 211, 153, 0.55);
+  color: #d1fae5;
+  font-size: 0.8rem;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.wc-status-chip-sep {
+  white-space: pre;
+  color: rgba(209, 250, 229, 0.6);
+}
+
+.wc-status-chip-btn {
+  align-self: stretch;
+  min-height: 2.75rem;
+  margin: -1px -1px -1px 0;
+  padding: 0 0.7rem 0 0.35rem;
+  border: 0;
+  border-radius: 0 0.5rem 0.5rem 0;
+  background: none;
+  color: #6ee7b7;
+  font: inherit;
+  text-decoration: underline;
+  text-underline-offset: 0.15em;
+  cursor: pointer;
+}
+
+.wc-status-chip-btn:hover {
+  color: #a7f3d0;
+}
+
+.wc-status-chip-btn:focus-visible {
+  outline: 2px solid var(--accent-arcane);
+  outline-offset: -2px;
+}
+
+/* In the banner's place: the banner leaves the view but stays in the page as a live region, still announced */
+.wc-status-header:has(> .wc-status-chip[data-place='replace']:not([hidden])) > .wc-status-banner {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+}
+
+/* Play's header is always as tall as the chip (2.75rem) plus a thin padding: 50.8 px, 5.6 px more than before the
+   chip, so it appearing or going moves nothing */
+.wc-play-panel .wc-status-header {
+  position: relative;
+  padding-top: 0.15rem;
+  padding-bottom: 0.15rem;
+  min-height: calc(2.75rem + 0.3rem + 2px);
+}
+
 .wc-action-row {
   display: grid;
   grid-template-columns: repeat(3, 1fr);

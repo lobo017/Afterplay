@@ -26,6 +26,7 @@ import { decisionEvaluation } from '../engine/bot-profile';
 import { formatScore, type UciScore } from '../engine/uci-parser';
 import { CathedralAudio } from '../render/audio';
 import { BoardRenderer } from '../render/board-renderer';
+import { StatusChip } from './components/status-chip';
 import { getPieceSvgMarkup } from '../render/piece-sets';
 import {
   ChessClock,
@@ -285,6 +286,9 @@ export class PlayController {
   private takebackBtnEl!: HTMLButtonElement;
   private hintsLogEl!: HTMLElement;
   private resignConfirmEl!: HTMLElement;
+  /** "Thinking… · Cancel premove" in the status header while premoves are queued (a touch screen's way to cancel them). */
+  private premoveChip!: StatusChip;
+  private premoveCount = 0;
 
   constructor(options: PlayControllerOptions) {
     this.container = options.container;
@@ -563,6 +567,14 @@ export class PlayController {
 
     const boardMount = this.container.querySelector('[data-testid="board-mount"]') as HTMLElement;
 
+    this.premoveChip = new StatusChip({
+      testId: 'premove-chip',
+      buttonTestId: 'btn-premove-cancel',
+      buttonText: 'Cancel',
+      onAction: () => this.board.clearPremoves(),
+    });
+    this.container.querySelector('[data-testid="game-status-banner"]')!.after(this.premoveChip.el);
+
     this.board = new BoardRenderer(boardMount, {
       flipped: false,
       interactiveColor: this.playerColor,
@@ -578,6 +590,10 @@ export class PlayController {
       },
       onSelectSquare: () => {
         this.audio.playSelect();
+      },
+      onPremovesChange: (count) => {
+        this.premoveCount = count;
+        this.renderPremoveChip();
       },
     });
 
@@ -1819,6 +1835,39 @@ export class PlayController {
       this.moveListEl.scrollTop = this.moveListEl.scrollHeight;
       this.moveListEl.scrollLeft = this.moveListEl.scrollWidth;
     });
+  }
+
+  /**
+   * The premove chip. While the bot is to move it takes the banner's place and says "Thinking…" itself, since beside
+   * the banner it would squeeze "Thinking…" to under half its width on a 375-390 px phone (measured 2026-12-13): it
+   * reads "Thinking… · Cancel premove" or, for two or more, "Thinking… · Cancel N" (the button's name says "Cancel N
+   * premoves"). Otherwise (the bot is not thinking, which the queue rarely outlives) it sits beside the banner:
+   * "Premove queued · Cancel" or "N premoves queued · Cancel".
+   *
+   * Called in the frame where the bot's move plays a premove (the adapter already has the premove, so it is the bot's
+   * move again): it only writes, and only what changed, never reading layout. That frame costs two writes when
+   * premoves are left (the button's text and its aria-label) and one, the chip's hidden attribute, when the queue
+   * is empty.
+   */
+  private renderPremoveChip(): void {
+    const n = this.premoveCount;
+    if (n === 0) {
+      this.premoveChip.setVisible(false);
+      return;
+    }
+    const cancelWhat = n === 1 ? 'Cancel premove' : `Cancel ${n} premoves`;
+    if (!this.gameOver && this.adapter.turn() !== this.playerColor) {
+      this.premoveChip.setText('Thinking…');
+      // From 2 queued the label drops "premoves" so it fits a 375 px phone; the button's name keeps the full words
+      if (n >= 2) this.premoveChip.setButton(`Cancel ${n}`, cancelWhat);
+      else this.premoveChip.setButton(cancelWhat);
+      this.premoveChip.setPlacement('replace');
+    } else {
+      this.premoveChip.setText(n === 1 ? 'Premove queued' : `${n} premoves queued`);
+      this.premoveChip.setButton('Cancel', cancelWhat);
+      this.premoveChip.setPlacement('beside');
+    }
+    this.premoveChip.setVisible(true);
   }
 
   private updateStatusBanner(): void {
