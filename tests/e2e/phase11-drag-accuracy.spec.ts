@@ -67,6 +67,12 @@ test.describe('Drag accuracy: the drop square is the one under the pointer', () 
       { over: 'e5', expectMove: false },
       { over: 'd3', expectMove: false },
     ];
+    // item 1 restores a saved game on open; this test needs a fresh game.
+    // Removed as each load starts (an init script), not with removeItem just before the goto: the page being left
+    // saves the game again on pagehide when the bot has moved since the last save.
+    // 'wc.liveGame.v1' is LIVE_GAME_KEY in src/ui/live-game.ts (not imported: it pulls the engine and JSON data into
+    // the test runner).
+    await page.addInitScript((key) => localStorage.removeItem(key), 'wc.liveGame.v1');
     for (const { over, expectMove } of checks) {
       for (const f of FRACTIONS) {
         await page.goto('/');
