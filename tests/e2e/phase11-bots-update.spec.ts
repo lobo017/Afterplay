@@ -237,6 +237,53 @@ test.describe('Phase 11 — the bots-only update', () => {
     expect((await firstRunState(page)).botsBuild).toBe(NEW_ENTRY);
   });
 
+  test('a game restored and paused keeps its own bot while the new list arrives', async ({ page }) => {
+    const served = await servePreset(page, OLD_PRESET);
+    await openApplied(page);
+    await expect(page.getByTestId('bot-rating-label')).toHaveText('Your Student · Solid · 1345 Elo');
+
+    // A game against the Student at 1345, kept on this device
+    await press(page, 'btn-new-game');
+    await expect(page.getByTestId('top-player-name')).toHaveText('Your Student · Solid (1345)');
+    await page.evaluate(() => window.__wizardChessPlay!.controller.setBotMoveDelayMs(5));
+    await page.getByTestId('play-layout').getByTestId('square-e2').click();
+    await page.getByTestId('play-layout').getByTestId('square-e4').click();
+    await expect.poll(async () => (await mainLine(page)).length, { timeout: 30_000 }).toBe(2);
+    const moves = await mainLine(page);
+    await expect
+      .poll(() =>
+        page.evaluate(
+          () =>
+            (JSON.parse(localStorage.getItem('wc.liveGame.v1') ?? '{}') as { plies?: unknown[] }).plies?.length ?? 0,
+        ),
+      )
+      .toBe(2);
+
+    // A new build with a new list: the app opens again with the game restored and paused, and the update runs
+    served.answer.current = NEW_PRESET;
+    await serveNewBuild(page);
+    await openAgain(page);
+    await expect(page.getByTestId('paused-chip')).toBeVisible();
+    await expect(page.getByTestId('custom-bots').locator('button')).toHaveCount(1, { timeout: 20_000 });
+    await expect.poll(async () => (await firstRunState(page)).botsBuild, { timeout: 20_000 }).toBe(NEW_ENTRY);
+    expect((await profileState(page)).botsRevision).toBe(1);
+    expect(served.requests).toHaveLength(2);
+
+    // The game still has its own bot: the same name and rating in the bar, the same moves, still paused
+    await expect(page.getByTestId('top-player-name')).toHaveText('Your Student · Solid (1345)');
+    expect(await mainLine(page)).toEqual(moves);
+    expect(await page.evaluate(() => window.__wizardChessPlay!.controller.isPaused())).toBe(true);
+    // The card already shows the new list's Student (its Blitz rating), for the next game
+    await expect(page.getByTestId('bot-rating-label')).toHaveText('Blitz · Solid · 1425 Elo');
+
+    // The stored game names the bot it was played against
+    await page.evaluate(() => window.__wizardChessPlay!.controller.resign());
+    await expect.poll(async () => (await storedGames(page)).length).toBe(1);
+    const stored = (await storedGames(page))[0]!;
+    expect(stored).toContain('[Event "Casual game vs Your Student (1345)"]');
+    expect(stored).toContain('[BlackElo "1345"]');
+  });
+
   test('a fresh install of the new build applies the list and does not ask again', async ({ page }) => {
     const served = await servePreset(page, NEW_PRESET);
     await serveNewBuild(page);

@@ -7,7 +7,7 @@
  * it is applied by itself if nothing is in progress (ui/activity.ts) and the page has not been
  * touched for a moment. Otherwise the "new version" banner shows, and the build waits for Reload.
  */
-import { activitiesInProgress } from './ui/activity';
+import { activitiesInProgress, runBeforeReload } from './ui/activity';
 
 declare global {
   interface Window {
@@ -118,6 +118,8 @@ export function applyUpdate(): void {
   const waiting = registration?.waiting;
   if (!waiting || applying) return;
   applying = true;
+  // What must be kept is saved before the new build takes over (a paused game; `pagehide` saves again on the reload)
+  runBeforeReload();
   navigator.serviceWorker.addEventListener('controllerchange', () => window.location.reload(), { once: true });
   waiting.postMessage({ type: 'SKIP_WAITING' });
 }

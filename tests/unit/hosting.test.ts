@@ -10,7 +10,7 @@ import {
   productionRefusal,
   type PreviewRecord,
 } from '../../scripts/lib/deploy-guard.mjs';
-import { activitiesInProgress, registerActivity } from '../../src/ui/activity';
+import { activitiesInProgress, registerActivity, registerBeforeReload, runBeforeReload } from '../../src/ui/activity';
 
 /** public/_headers as { path pattern: { header name (lower case): value } }, in Cloudflare Pages' format. */
 function parseHeadersFile(text: string): Map<string, Map<string, string>> {
@@ -151,5 +151,26 @@ describe('activity registry (what an update must not interrupt)', () => {
     offOld(); // removing the replaced one leaves the newer one in place
     expect(activitiesInProgress()).not.toContain('test-twice');
     offNew();
+  });
+
+  it('runs the before-reload hooks in order, skips removed ones, and a failing hook does not stop the rest', () => {
+    const calls: string[] = [];
+    const offA = registerBeforeReload(() => calls.push('a'));
+    const offBroken = registerBeforeReload(() => {
+      calls.push('broken');
+      throw new Error('boom');
+    });
+    const offB = registerBeforeReload(() => calls.push('b'));
+    runBeforeReload();
+    expect(calls).toEqual(['a', 'broken', 'b']);
+    offA();
+    calls.length = 0;
+    runBeforeReload();
+    expect(calls).toEqual(['broken', 'b']);
+    offBroken();
+    offB();
+    calls.length = 0;
+    runBeforeReload();
+    expect(calls).toEqual([]);
   });
 });

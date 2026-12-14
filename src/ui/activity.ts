@@ -26,3 +26,29 @@ export function activitiesInProgress(): string[] {
   }
   return busy;
 }
+
+const beforeReload = new Set<() => void>();
+
+/**
+ * Registers something that must run, synchronously, before the update flow reloads the page or replaces what a screen
+ * shows (the game in progress is saved first, so a paused game survives the update). Returns a function that removes it.
+ */
+export function registerBeforeReload(hook: () => void): () => void {
+  // A wrapper, so the same function registered twice runs twice and each removal removes one
+  const entry = (): void => hook();
+  beforeReload.add(entry);
+  return () => {
+    beforeReload.delete(entry);
+  };
+}
+
+/** Runs every before-reload hook in order; one that throws does not stop the others. */
+export function runBeforeReload(): void {
+  for (const hook of beforeReload) {
+    try {
+      hook();
+    } catch {
+      // Nothing to do here: the hook's own state (a failed save) is what the activity checks read
+    }
+  }
+}

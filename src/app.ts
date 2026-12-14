@@ -121,7 +121,9 @@ import type { EndgameTrainer } from './trainers/endgame-trainer';
 import type { GuessGame, VisualizationTrainer } from './trainers/visualization-trainer';
 import { describeOffline, watchOffline } from './pwa';
 import { mountUpdateBanner } from './ui/update-banner';
-import { registerActivity } from './ui/activity';
+import { registerActivity, registerBeforeReload, runBeforeReload } from './ui/activity';
+import { clearLiveGame, liveGameStorage, readLiveGame } from './ui/live-game';
+import { playKey } from './capture/game-id';
 import { mountGamesSettings } from './ui/settings-games-section';
 import { mountProfileSection } from './ui/settings-profile-section';
 import { WelcomeSheet } from './ui/welcome-sheet';
@@ -511,9 +513,15 @@ export function mountAppShell(container: HTMLElement): {
   };
   const requestedAtStart =
     typeof window !== 'undefined' ? modeFromLocation(window.location.search, window.location.hash) : null;
+  // A game in progress kept on this device (ui/live-game.ts), read before the first frame: the app opens on Play with
+  // it, unless the URL names a screen. A finished game whose library save was cut off is stored once the library opens.
+  const liveStore = liveGameStorage();
+  const keptGame = liveStore ? readLiveGame(liveStore) : null;
+  const restoringGame = keptGame?.kind === 'live';
   const startOnStory =
     typeof window !== 'undefined' &&
-    (window.location.hash === '#story' || (requestedAtStart === null && landingScreen(landing) !== 'play'));
+    (window.location.hash === '#story' ||
+      (requestedAtStart === null && !restoringGame && landingScreen(landing) !== 'play'));
   let storyView: StoryView | null = null;
   /** A library change (a review saved, a game added or removed) since the Story last counted. */
   let storyStale = false;
@@ -613,12 +621,29 @@ export function mountAppShell(container: HTMLElement): {
       analysisController.showTab('review');
       void reviewPanel.start();
     },
-    // Every finished game joins the library (waits for it to open)
+    // Every finished game joins the library (waits for it to open); the copy kept on this device goes once it has
     onGameFinished: (game) => {
-      void libraryReady.then((api) => api.library.savePlayedGame(game)).catch(() => undefined);
+      void libraryReady
+        .then((api) => api.library.savePlayedGame(game))
+        .then(() => {
+          if (liveStore) clearLiveGame(liveStore, { startedAt: game.startedAt, kind: 'ended' });
+        })
+        .catch(() => undefined);
     },
+    liveGameStorage: liveStore,
   });
-  registerActivity('game', () => playController.isGameInProgress());
+  if (keptGame?.kind === 'live' && !playController.restoreLiveGame(keptGame) && liveStore) clearLiveGame(liveStore);
+  // A game paused (restored, or on a hidden page) is saved, so only a running one holds back an update; before an
+  // update reloads the page or replaces the bots, the game is saved as it stands
+  registerActivity('game', () => playController.isGameRunning());
+  registerBeforeReload(() => playController.saveNow());
+  if (typeof window !== 'undefined') {
+    // Saved at once when the page is left or hidden (a timed game also pauses there): iOS may end a hidden page
+    window.addEventListener('pagehide', () => playController.saveNow());
+    document.addEventListener('visibilitychange', () => {
+      if (document.visibilityState === 'hidden') playController.handlePageHidden();
+    });
+  }
 
   // The first-run link (/start/<slug>/, preset/first-run.ts): its preset is applied once on this device, then its
   // welcome message is shown. In Safari on an iPhone (not the Home Screen app) the Add to Home Screen guide comes
@@ -701,6 +726,8 @@ export function mountAppShell(container: HTMLElement): {
    * failed request or a failed book write all leave everything as it is and the build unrecorded.
    */
   const runBotsUpdate = (): void => {
+    // A paused game keeps its own bot; it is saved first, as before a reload
+    runBeforeReload();
     void checkBotsUpdate({
       pathname: window.location.pathname,
       state: firstRun,
@@ -711,7 +738,7 @@ export function mountAppShell(container: HTMLElement): {
         setBotRating: (botRating) => appSettings.set({ newGame: { botRating } }),
       },
       writeBooks: (books) => libraryReady.then((api) => savePresetBooks(api.library, books)),
-      isBusy: () => playController.isGameInProgress(),
+      isBusy: () => playController.isGameRunning(),
       recordBuild: (botsBuild) => {
         firstRun = { ...firstRun, botsBuild };
         saveFirstRunState(firstRun);
@@ -1638,6 +1665,18 @@ export function mountAppShell(container: HTMLElement): {
   });
   publishReady('__wizardChessPuzzlesReady', puzzlesReady);
   publishReady('__wizardChessDrillsReady', drillsReady);
+  // A finished game whose library save was cut off (the app closed right after the result): stored now, once
+  if (keptGame?.kind === 'ended' && liveStore) {
+    const ended = keptGame;
+    void libraryReady
+      .then(async ({ library: lib }) => {
+        if (!(await lib.get(playKey(ended.startedAt)))) {
+          await lib.savePlayedGame({ startedAt: ended.startedAt, pgn: ended.pgn, playerColor: ended.playerColor });
+        }
+        clearLiveGame(liveStore, { startedAt: ended.startedAt, kind: 'ended' });
+      })
+      .catch(() => undefined);
+  }
   libraryReady.catch((err: unknown) => {
     rejectPuzzles(err);
     rejectDrills(err);
@@ -1869,7 +1908,7 @@ export function mountAppShell(container: HTMLElement): {
   if (typeof window !== 'undefined') {
     const requested = modeFromLocation(window.location.search, window.location.hash);
     if (requested) setMode(requested, false);
-    else if (landingScreen(landing) !== 'play') setMode('games', false);
+    else if (!restoringGame && landingScreen(landing) !== 'play') setMode('games', false);
     // A typed or followed #link switches destination without a reload
     window.addEventListener('hashchange', () => {
       const mode = modeFromLocation('', window.location.hash);

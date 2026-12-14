@@ -324,4 +324,57 @@ test.describe('Phase 8 — offline', () => {
     await expect.poll(() => page.title(), { timeout: 30_000 }).toBe('Afterplay (new build)');
     fs.rmSync(build.dir, { recursive: true, force: true });
   });
+
+  test('with a game restored and paused, an update is applied by itself and the new build restores the game', async ({
+    page,
+  }) => {
+    test.setTimeout(180_000);
+    const build = makeEditableBuild();
+    server = await startServer(build.dir);
+    await page.goto(server.url);
+    await waitForOfflineReady(page);
+    await page.evaluate(() => window.__wizardChessPlay!.controller.setBotMoveDelayMs(5));
+
+    // A game, kept on this device, then the app opened again: the game comes back paused
+    await clickMove(page, 'play-layout', 'e2', 'e4');
+    const line = () =>
+      page.evaluate(() =>
+        window
+          .__wizardChessPlay!.controller.getGameTree()
+          .getMainLine()
+          .map((n) => n.san),
+      );
+    await expect.poll(async () => (await line()).length, { timeout: 30_000 }).toBe(2);
+    const saved = () =>
+      page.evaluate(() => (JSON.parse(localStorage.getItem('wc.liveGame.v1') ?? '{}') as { plies?: unknown[] }).plies);
+    await expect.poll(async () => (await saved())?.length ?? 0).toBe(2);
+    const moves = await line();
+    await page.reload();
+    await expect(page.getByTestId('play-layout')).toBeVisible();
+    await expect(page.getByTestId('paused-chip')).toBeVisible();
+    expect(await line()).toEqual(moves);
+    // A paused game is saved, so it does not hold the update back
+    expect(await page.evaluate(() => window.__wizardChessUpdate?.inProgress())).toEqual([]);
+
+    build.publishNewBuild();
+    let bannerSeen = false;
+    const watchBanner = setInterval(() => {
+      void page
+        .getByTestId('update-banner')
+        .isVisible()
+        .then((v) => (bannerSeen ||= v))
+        .catch(() => undefined);
+    }, 100);
+    await page.evaluate(async () => (await navigator.serviceWorker.getRegistration())!.update());
+    await expect.poll(() => page.title(), { timeout: 60_000 }).toBe('Afterplay (new build)');
+    clearInterval(watchBanner);
+    expect(bannerSeen, 'no banner for a paused game').toBe(false);
+
+    // The new build has the game, paused as it was
+    await expect(page.getByTestId('play-layout')).toBeVisible();
+    await expect(page.getByTestId('paused-chip')).toBeVisible();
+    expect(await line()).toEqual(moves);
+    expect(await page.evaluate(() => window.__wizardChessPlay!.controller.isPaused())).toBe(true);
+    fs.rmSync(build.dir, { recursive: true, force: true });
+  });
 });

@@ -211,9 +211,15 @@ test.describe('Phase 11 — personal bots: a preset bot with its book by referen
     await play(page, 'g1', 'f3', 6);
     expect(await page.evaluate(() => window.__wizardChessPlay!.controller.wasLastBotMoveFromBook())).toBe(false);
 
+    const lineBefore = await mainLine(page);
     await page.reload();
     await expect(board(page).getByTestId('chess-board')).toBeVisible();
+    // The game in progress comes back (live-game save); the book is checked in a new game
+    expect(await mainLine(page)).toEqual(lineBefore);
+    await page.getByTestId('play-menu').click();
+    await page.getByTestId('menu-new-game').click();
     await page.getByTestId('btn-new-game').click();
+    await page.getByTestId('btn-new-game-end').click();
     await page.evaluate(() => window.__wizardChessPlay!.controller.setBotMoveDelayMs(5));
     await play(page, 'e2', 'e4', 2);
     expect(await mainLine(page)).toEqual(['e4', 'h5']);

@@ -54,6 +54,7 @@ import { Tabs, tabListHtml, tabPanelAttrs } from './components/tabs';
 import { bindChoiceGroups, chipsHtml, segmentedHtml, setChoice, switchRowHtml } from './components/controls';
 import { tapWordLower } from './pointer-words';
 import { phoneLayoutQuery, scrollPageToTopOnPhone } from './phone-layout';
+import { clearLiveGame, saveEndedGame, saveLiveGame, type LiveGameRecord } from './live-game';
 
 export interface HintUsageRecord {
   ply: number;
@@ -175,6 +176,18 @@ export interface PlayControllerOptions {
   onReviewGame?: () => void;
   /** A game ended (mate, draw, resignation or flag): its PGN, for the game library. */
   onGameFinished?: (game: FinishedPlayGame) => void;
+  /**
+   * Where the game in progress is kept between visits (live-game.ts; the app passes localStorage). Absent: nothing is
+   * kept, and nothing is restored.
+   */
+  liveGameStorage?: Storage | null;
+}
+
+/** The bot of the game on the board: kept with the game, so a change of the profile's bots does not rename it. */
+interface GameBot {
+  name: string;
+  /** The profile's named bot, resolved to the game's class (its books), or null. */
+  named: CustomBot | null;
 }
 
 export interface FinishedPlayGame {
@@ -292,6 +305,23 @@ export class PlayController {
   /** "Thinking… · Cancel premove" in the status header while premoves are queued (a touch screen's way to cancel them). */
   private premoveChip!: StatusChip;
   private premoveCount = 0;
+  /** "Paused · Resume": a restored game, or a timed game paused while the page was hidden. */
+  private pausedChip!: StatusChip;
+
+  /** Where the game in progress is kept (null: not kept). */
+  private readonly liveStorage: Storage | null;
+  /**
+   * The clocks stand still until my move or Resume: the game was restored and not yet resumed, or it is a timed game
+   * that paused while the page was hidden. A paused game is saved, so it does not hold back an update.
+   */
+  private paused = false;
+  /** The last save of the game in progress was refused (quota, private mode): it then still counts as running. */
+  private lastSaveFailed = false;
+  /** Something changed since the last save. */
+  private liveDirty = false;
+  private liveSaveTimer: ReturnType<typeof setTimeout> | null = null;
+  /** The bot of the game on the board (null while the board waits for a game: the card's choices show). */
+  private gameBot: GameBot | null = null;
 
   constructor(options: PlayControllerOptions) {
     this.container = options.container;
@@ -302,6 +332,7 @@ export class PlayController {
     this.onAnalyzeGame = options.onAnalyzeGame;
     this.onReviewGame = options.onReviewGame;
     this.onGameFinished = options.onGameFinished;
+    this.liveStorage = options.liveGameStorage ?? null;
     if (options.botEngine) {
       this.botEngine = options.botEngine;
       this.ownsBotEngine = false;
@@ -577,6 +608,17 @@ export class PlayController {
       onAction: () => this.board.clearPremoves(),
     });
     this.container.querySelector('[data-testid="game-status-banner"]')!.after(this.premoveChip.el);
+    // In the banner's place (the banner stays a live region): beside it, "Game restored · your move" would be cut
+    this.pausedChip = new StatusChip({
+      testId: 'paused-chip',
+      buttonTestId: 'btn-resume-game',
+      buttonText: 'Resume',
+      buttonLabel: 'Resume the game',
+      onAction: () => this.resumeGame(),
+    });
+    this.pausedChip.setText('Paused');
+    this.pausedChip.setPlacement('replace');
+    this.premoveChip.el.after(this.pausedChip.el);
 
     this.board = new BoardRenderer(boardMount, {
       flipped: false,
@@ -703,6 +745,19 @@ export class PlayController {
     return this.plyHistory.length > 0 && !this.gameOver;
   }
 
+  /**
+   * A game in progress whose clocks may be running: what an update must not reload under. A paused game (restored and
+   * not yet resumed, or paused on a hidden page) is saved and does not count, unless its last save failed.
+   */
+  public isGameRunning(): boolean {
+    return this.isGameInProgress() && (!this.paused || this.lastSaveFailed);
+  }
+
+  /** The game waits for my move or Resume ("Paused · Resume"). */
+  public isPaused(): boolean {
+    return this.paused;
+  }
+
   /** Shows the pending new-game choices on the card, and whether a game is waiting behind it. */
   private renderNewGameCard(): void {
     const ng = this.settings.get().newGame;
@@ -784,19 +839,26 @@ export class PlayController {
     });
   }
 
-  /** The bot's name: its own if the profile names this rating and style, otherwise "Stockfish <tier>". */
-  private botName(): string {
+  /**
+   * The bot for this rating, style and time control from the profile: its own name if the profile names this rating
+   * and style (otherwise "Stockfish <tier>"), and the named bot resolved to the class of the time control, so its books
+   * are that class's (null when no named bot has this rating).
+   */
+  private profileBot(): GameBot {
     const named = namedBotForRating(this.profile.get(), this.botRating, this.botStyle);
-    return named ? named.name : `Stockfish ${getTierForRating(this.botRating)}`;
+    return named
+      ? { name: named.name, named: resolveBotForClass(named, botClassOfTimeControl(this.timeControlId)) }
+      : { name: `Stockfish ${getTierForRating(this.botRating)}`, named: null };
   }
 
-  /**
-   * The named bot as it plays this game: found by its rating (any class's), then resolved to the class of the game's
-   * time control, so its books are that class's. Null when no named bot has this rating.
-   */
+  /** The bot's name: the game's own while a game is on the board, otherwise the profile's for the card's choice. */
+  private botName(): string {
+    return (this.gameBot ?? this.profileBot()).name;
+  }
+
+  /** The named bot as it plays this game (its books), or null. */
   private namedBotForGame(): CustomBot | null {
-    const named = namedBotForRating(this.profile.get(), this.botRating, this.botStyle);
-    return named ? resolveBotForClass(named, botClassOfTimeControl(this.timeControlId)) : null;
+    return (this.gameBot ?? this.profileBot()).named;
   }
 
   /**
@@ -848,6 +910,7 @@ export class PlayController {
     if (this.plyHistory.length > 0 || this.gameOver || this.isBotThinking) return;
     if (this.clock.getSnapshot().activeColor !== null) return;
     const ng = this.settings.get().newGame;
+    this.gameBot = null;
     this.applyNewGameOptions(ng);
     // A position sent here from Review brings its own side
     if (!this.pendingStartOptions?.playerColor) {
@@ -1018,6 +1081,8 @@ export class PlayController {
   public setBotRating(rating: number): void {
     this.botRating = clampBotRating(rating);
     this.bot.setRating(this.botRating);
+    // The game's bot is the one at the new rating
+    if (this.gameBot) this.gameBot = this.profileBot();
     this.settings.set({ newGame: { botRating: this.botRating } });
     this.updatePlayerBars();
   }
@@ -1152,10 +1217,15 @@ export class PlayController {
    * for a position from Review). Ends any game in progress: the card asks first.
    */
   public startNewGame(options?: { fen?: string; playerColor?: Color }): void {
+    // A game in progress is abandoned: it is no longer kept (a finished one waits for the library, so it stays)
+    if (this.isGameInProgress()) this.forgetLiveGame();
     this.cancelInFlightBotSearch();
     this.cancelInfiniteAnalysis();
     this.alignBotRatingToTimeClass();
     this.applyNewGameOptions(this.settings.get().newGame);
+    this.gameBot = this.profileBot();
+    this.endPause();
+    this.lastSaveFailed = false;
     // A named bot with opening books: parse them in idle moments, so its first book move does not wait for the parse
     warmBotBooks(this.namedBotForGame(), scheduleIdle, this.bookLoader);
 
@@ -1204,6 +1274,221 @@ export class PlayController {
     }
   }
 
+  // --- The game kept on this device (live-game.ts): saved after every change, restored paused ---------------------
+
+  /** Saves the game in progress just after the current task: a move's frame does no storage work. */
+  private scheduleLiveSave(): void {
+    this.liveDirty = true;
+    if (!this.liveStorage || this.liveSaveTimer !== null) return;
+    this.liveSaveTimer = setTimeout(() => {
+      this.liveSaveTimer = null;
+      this.saveNow();
+    }, 0);
+  }
+
+  private cancelLiveSaveTimer(): void {
+    if (this.liveSaveTimer === null) return;
+    clearTimeout(this.liveSaveTimer);
+    this.liveSaveTimer = null;
+  }
+
+  /**
+   * Saves the game in progress now (synchronously: the page may be about to be hidden, left or reloaded). With the
+   * clock running, the side to move is charged up to now. Nothing is written when nothing changed since the last save
+   * and the clocks stand still, so a tab that only shows a restored game never overwrites a newer one written by
+   * another tab. A game with no move, or one that is over (kept as its PGN instead), is not written.
+   */
+  public saveNow(): void {
+    this.cancelLiveSaveTimer();
+    const storage = this.liveStorage;
+    if (!storage || this.gameOver || this.plyHistory.length === 0) return;
+    const running = this.clock.isRunning();
+    if (!this.liveDirty && !running) return;
+    // Charges the side to move; a flag found here ends the game, which keeps the finished game instead
+    if (running) this.clock.tick();
+    if (this.gameOver) return;
+    this.lastSaveFailed = saveLiveGame(storage, this.liveRecord()) === 'failed';
+    this.liveDirty = this.lastSaveFailed;
+  }
+
+  private liveRecord(): LiveGameRecord {
+    const snap = this.clock.getSnapshot();
+    const bot = this.gameBot ?? this.profileBot();
+    return {
+      v: 1,
+      savedAt: Date.now(),
+      startedAt: this.gameStartedAt,
+      startFen: this.gameTree.root.fen,
+      timeControlId: this.timeControlId,
+      playerColor: this.playerColor,
+      bot: {
+        name: bot.name,
+        namedBot: bot.named?.name ?? null,
+        botClass: botClassOfTimeControl(this.timeControlId),
+        style: this.botStyle,
+        rating: this.botRating,
+      },
+      hintsRemaining: this.hintsRemaining,
+      maxHints: this.maxHintsPerGame,
+      hintsLog: this.hintsLog.map((h) => ({ ...h })),
+      allowTakebacks: this.allowTakebacks,
+      think: { minMs: this.botMinDelayMs, maxMs: this.botMaxDelayMs },
+      plies: this.plyHistory.map((p) => ({
+        uci: p.executedMove.uci,
+        whiteMs: p.whiteClockMs,
+        blackMs: p.blackClockMs,
+        evalText: p.evalText,
+        evalCp: p.evalWhiteCp,
+      })),
+      clock: { whiteMs: snap.whiteMs, blackMs: snap.blackMs, active: snap.activeColor },
+    };
+  }
+
+  /** The game on the board is no longer kept (abandoned, or taken back to its start). */
+  private forgetLiveGame(): void {
+    this.cancelLiveSaveTimer();
+    this.liveDirty = false;
+    if (this.liveStorage) clearLiveGame(this.liveStorage, { startedAt: this.gameStartedAt, kind: 'live' });
+  }
+
+  private endPause(): void {
+    this.paused = false;
+    this.pausedChip.setVisible(false);
+    this.renderPremoveChip();
+  }
+
+  /** Resume: the clock of the side to move starts; with the bot to move, it thinks (again). */
+  public resumeGame(): void {
+    if (!this.paused) return;
+    this.endPause();
+    if (this.gameOver) return;
+    const turn = this.adapter.turn();
+    this.clock.start(turn);
+    this.gameStatusText = `${turn === 'w' ? 'White' : 'Black'} to move${this.adapter.inCheck() ? ' — Check!' : ''}`;
+    this.scheduleLiveSave();
+    this.updateAllHud();
+    if (turn !== this.playerColor) void this.triggerBotMove();
+    else this.restartInfiniteAnalysisIfEnabled();
+  }
+
+  /**
+   * The page was hidden (another app, the Home Screen, a locked phone): the game is saved at once. A timed game then
+   * pauses: both clocks stand still and the bot stops thinking until Resume (a free pause against the bot). An
+   * untimed game goes on, the bot thinking as before.
+   */
+  public handlePageHidden(): void {
+    this.saveNow();
+    if (this.paused || this.gameOver || !this.clock.isRunning() || this.clock.getConfig().unlimited) return;
+    this.clock.pause();
+    this.cancelInFlightBotSearch();
+    this.paused = true;
+    this.liveDirty = true;
+    // The clocks as they now stand (the save above charged them up to a moment ago)
+    this.saveNow();
+    const turn = this.adapter.turn();
+    this.gameStatusText = `${turn === 'w' ? 'White' : 'Black'} to move${this.adapter.inCheck() ? ' — Check!' : ''}`;
+    this.updateAllHud();
+    this.pausedChip.setVisible(true);
+    this.renderPremoveChip();
+  }
+
+  /**
+   * Puts a kept game back on the board, paused: its moves (with the hints and the clocks stored with each), its bot,
+   * side, hints, takebacks switch and think time, as they were. The New game card keeps its own choices (they are for
+   * the next game). Returns false, changing nothing, when the moves do not replay to a game still going.
+   */
+  public restoreLiveGame(record: LiveGameRecord): boolean {
+    let adapter: RulesAdapter;
+    let tree: GameTree;
+    const snaps: PlySnapshot[] = [];
+    try {
+      adapter = new RulesAdapter(record.startFen);
+      tree = new GameTree(record.startFen);
+      record.plies.forEach((p, i) => {
+        const executed = adapter.move(p.uci);
+        const hints = record.hintsLog.filter((h) => h.ply === i && h.color === executed.color);
+        tree.addMove(
+          executed.uci,
+          hints.length > 0 ? { comment: hintComment(hints.map((h) => h.suggestedSan)) } : undefined,
+        );
+        snaps.push({
+          executedMove: executed,
+          whiteClockMs: p.whiteMs,
+          blackClockMs: p.blackMs,
+          evalText: p.evalText,
+          evalWhiteCp: p.evalCp,
+        });
+      });
+    } catch {
+      return false;
+    }
+    const last = snaps[snaps.length - 1];
+    if (!last || adapter.isGameOver()) return false;
+
+    this.cancelInFlightBotSearch();
+    this.cancelInfiniteAnalysis();
+    this.cancelLiveSaveTimer();
+    this.adapter = adapter;
+    this.gameTree = tree;
+    this.plyHistory.length = 0;
+    this.plyHistory.push(...snaps);
+    this.hintsLog.length = 0;
+    this.hintsLog.push(...record.hintsLog.map((h) => ({ ...h })));
+
+    this.timeControlId = record.timeControlId;
+    this.botRating = record.bot.rating;
+    this.bot.setRating(this.botRating);
+    this.botStyle = record.bot.style;
+    this.bot.setStyle(this.botStyle);
+    this.botMinDelayMs = record.think.minMs;
+    this.botMaxDelayMs = record.think.maxMs;
+    this.allowTakebacks = record.allowTakebacks;
+    this.hintsRemaining = record.hintsRemaining;
+    this.playerColor = record.playerColor;
+    this.sideUndecided = false;
+    // The game's own bot: its stored name, and the profile's named bot of that name for its books (a bot no longer in
+    // the profile plays on without them)
+    const namedSource = record.bot.namedBot
+      ? (this.profile.get().bots.find((b) => b.name === record.bot.namedBot) ?? null)
+      : null;
+    this.gameBot = {
+      name: record.bot.name,
+      named: namedSource ? resolveBotForClass(namedSource, record.bot.botClass) : null,
+    };
+    warmBotBooks(this.gameBot.named, scheduleIdle, this.bookLoader);
+
+    this.gameOver = false;
+    this.resignConfirmOpen = false;
+    this.gameStartedAt = record.startedAt;
+    this.gameResult = '*';
+    this.lastBotMoveFromBook = false;
+    this.setEvalImmediate(last.evalText, last.evalWhiteCp);
+
+    this.clock.reset(TIME_CONTROL_PRESETS[this.timeControlId]);
+    const turn = adapter.turn();
+    this.clock.setTimes(record.clock.whiteMs, record.clock.blackMs, turn);
+    this.board.setPremove(null);
+    this.board.setInteractiveColor(this.playerColor);
+    this.board.setFlipped(this.playerColor === 'b');
+    this.board.setPosition(this.adapter, { lastMove: last.executedMove });
+    this.board.getParticles().clear();
+
+    this.paused = true;
+    this.liveDirty = false;
+    this.lastSaveFailed = false;
+    this.gameStatusText =
+      turn === this.playerColor
+        ? 'Game restored · your move'
+        : `Game restored · ${turn === 'w' ? 'White' : 'Black'} to move`;
+    this.showPanelView('game');
+    this.updateAllHud();
+    this.pausedChip.setVisible(true);
+    this.renderPremoveChip();
+    scrollPageToTopOnPhone();
+    this.restartInfiniteAnalysisIfEnabled();
+    return true;
+  }
+
   public loadPosition(fen: string, playerColor: Color = this.playerColor): void {
     this.startNewGame({ fen, playerColor });
   }
@@ -1220,6 +1505,8 @@ export class PlayController {
       return false;
     }
 
+    // My move ends a pause: the clock path below starts the bot's clock (nothing was charged while it stood still)
+    if (this.paused) this.endPause();
     this.applyExecutedMove(executed, wasDragged);
 
     if (!this.gameOver && this.adapter.turn() !== this.playerColor) {
@@ -1260,6 +1547,8 @@ export class PlayController {
       evalText: this.latestEvalText,
       evalWhiteCp: this.latestEvalWhiteCp,
     });
+    // Kept on this device just after this task (off the move's frame)
+    this.scheduleLiveSave();
 
     this.board.setPosition(this.adapter, {
       lastMove: executed,
@@ -1484,6 +1773,13 @@ export class PlayController {
     });
 
     this.gameStatusText = `${this.adapter.turn() === 'w' ? 'White' : 'Black'} to move (Takeback)`;
+    // Back at the start there is no game to keep; otherwise the shorter game replaces the kept one (a pause stays)
+    if (this.plyHistory.length === 0) {
+      this.forgetLiveGame();
+      this.endPause();
+    } else {
+      this.scheduleLiveSave();
+    }
     this.updateAllHud();
     this.restartInfiniteAnalysisIfEnabled();
     return true;
@@ -1539,6 +1835,7 @@ export class PlayController {
       timestamp: new Date().toISOString(),
     };
     this.hintsLog.push(record);
+    this.scheduleLiveSave();
 
     this.board.setHintMove({ from, to });
     this.gameStatusText = `Hint: ${san} (${this.hintsRemaining} left)`;
@@ -1667,7 +1964,9 @@ export class PlayController {
    * result is drawn, announced or heard, so the save is already requested when the player sees it.
    */
   private notifyGameFinished(): void {
-    if (!this.onGameFinished || this.gameTree.getMainLine().length === 0) return;
+    // A game that ends while paused (a resignation from the menu) is no longer paused
+    this.endPause();
+    if ((!this.onGameFinished && !this.liveStorage) || this.gameTree.getMainLine().length === 0) return;
     const config = TIME_CONTROL_PRESETS[this.timeControlId];
     const bot = this.botName();
     const profile = this.profile.get();
@@ -1691,7 +1990,15 @@ export class PlayController {
         ? '-'
         : `${Math.round(config.initialMs / 1000)}${config.incrementMs ? `+${Math.round(config.incrementMs / 1000)}` : ''}`,
     );
-    this.onGameFinished({ startedAt: this.gameStartedAt, pgn: writePgn(tree), playerColor: me });
+    const game: FinishedPlayGame = { startedAt: this.gameStartedAt, pgn: writePgn(tree), playerColor: me };
+    // Kept on this device until the library has it (the app clears it then): a save cut off by closing the app is
+    // made at the next start
+    if (this.liveStorage) {
+      this.cancelLiveSaveTimer();
+      saveEndedGame(this.liveStorage, game);
+      this.liveDirty = false;
+    }
+    this.onGameFinished?.(game);
   }
 
   private renderClockSnapshot(snap: ClockSnapshot): void {
@@ -1877,7 +2184,8 @@ export class PlayController {
    */
   private renderPremoveChip(): void {
     const n = this.premoveCount;
-    if (n === 0) {
+    // While paused, "Paused · Resume" has the header; the queue waits and its chip comes back on Resume
+    if (n === 0 || this.paused) {
       this.premoveChip.setVisible(false);
       return;
     }
@@ -2000,6 +2308,7 @@ export class PlayController {
   }
 
   public destroy(): void {
+    this.cancelLiveSaveTimer();
     this.cancelInFlightBotSearch();
     this.cancelInfiniteAnalysis();
     this.unsubscribeSettings();
