@@ -6,7 +6,7 @@ export const PERF_NOTE: string;
 
 export interface MatrixEntry {
   id: string;
-  project: 'chromium' | 'webkit' | 'webkit-iphone';
+  project: 'chromium' | 'webkit' | 'webkit-iphone' | 'chromium-android';
   os: 'ubuntu' | 'macos';
   run: number;
   runner: string;
@@ -15,8 +15,14 @@ export interface MatrixEntry {
   jobMinutes: number;
   stepMinutes: number;
   globalTimeoutMs: number;
+  /** The ubuntu container's docker options ('' on macOS). */
+  containerOptions: string;
+  /** 'roboto' for chromium-android (the gate installs it), else ''. */
+  fonts: '' | 'roboto';
 }
-export function buildMatrix(iphoneRunner?: string): { include: MatrixEntry[] };
+export const ANDROID_PROJECT: string;
+export function configHasAndroid(configText: string | null | undefined): boolean;
+export function buildMatrix(iphoneRunner?: string, options?: { android?: boolean }): { include: MatrixEntry[] };
 export function splitMatrix(matrix: { include: MatrixEntry[] }): {
   ubuntu: { include: MatrixEntry[] };
   macos: { include: MatrixEntry[] };

@@ -1,5 +1,6 @@
 import path from 'node:path';
 import { expect, test, type Page } from '@playwright/test';
+import { PHONE_SIZES, phoneSize, type PhoneSize } from './helpers/device';
 
 // Resign asks first (audit 2026-12-13, round 1, item 5). The ⋯ menu's Resign item puts an inline confirm
 // ("Resign this game?", Keep playing focused, Resign) in place of the action row. Keep playing or Escape closes it and
@@ -7,10 +8,7 @@ import { expect, test, type Page } from '@playwright/test';
 // flag) hides it. `controller.resign()` stays immediate for the API.
 
 const SCREENSHOT_DIR = path.join('test-results', 'phone-resign-confirm-screens');
-const SIZES = [
-  { width: 390, height: 844 },
-  { width: 375, height: 667 },
-];
+// The phone sizes: 390x844 and 375x667, or 412x839 and 360x740 on chromium-android (tests/e2e/helpers/device.ts)
 
 const plies = (page: Page) =>
   page.evaluate(() => window.__wizardChessPlay!.controller.getGameTree().getMainLine().length);
@@ -72,8 +70,12 @@ const box = (page: Page, testId: string) =>
     return { top: r.top, bottom: r.bottom, left: r.left, right: r.right, height: r.height };
   }, testId);
 
-for (const size of SIZES) {
-  test.describe(`Play — resign asks first (${size.width}x${size.height})`, () => {
+for (const slot of PHONE_SIZES) {
+  test.describe(`Play — resign asks first (${slot.title})`, () => {
+    let size: PhoneSize = { ...slot.iphone };
+    test.beforeEach(() => {
+      size = phoneSize(slot);
+    });
     test('Resign opens the confirm: the game goes on, the clock runs, focus is on Keep playing', async ({ page }) => {
       await openGame(page, size);
       await startGame(page);

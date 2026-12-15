@@ -1,4 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
+import { isTouchProject } from './helpers/device';
 
 // Review's two pages, in one tab with one controller and one address (#review).
 // - The board page: free analysis. The toolbar (New board, Edit position, Load FEN or PGN) and Sample game show. It is
@@ -40,7 +41,7 @@ const TRANSPORT = [
 ] as const;
 const MENU_ITEMS = ['menu-new-board', 'menu-edit-position', 'menu-load-pgn'] as const;
 
-const touch = () => test.info().project.name === 'webkit-iphone';
+const touch = isTouchProject;
 
 async function press(page: Page, testId: string): Promise<void> {
   const el = page.getByTestId(testId);

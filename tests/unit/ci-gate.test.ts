@@ -4,7 +4,9 @@ import { describe, expect, it } from 'vitest';
 import {
   ALLOWED_RUNNERS,
   advisoryJobs,
+  ANDROID_PROJECT,
   buildMatrix,
+  configHasAndroid,
   combine,
   combinedSummary,
   committedSlugs,
@@ -135,6 +137,8 @@ describe('gate matrix', () => {
       'e2e-webkit-ubuntu-2',
       'e2e-webkit-iphone-ubuntu-1',
       'e2e-webkit-iphone-ubuntu-2',
+      'e2e-chromium-android-ubuntu-1',
+      'e2e-chromium-android-ubuntu-2',
     ];
     const macos = ['e2e-webkit-iphone-macos-1', 'e2e-webkit-iphone-macos-2'];
     const both = buildMatrix();
@@ -145,6 +149,40 @@ describe('gate matrix', () => {
     expect(buildMatrix('ubuntu').include.map((e) => e.id)).toEqual(ubuntu);
     expect(() => buildMatrix('macos')).toThrow(/both or ubuntu/);
     expect(() => buildMatrix('windows')).toThrow(/both or ubuntu/);
+  });
+
+  it('leaves chromium-android out for a commit whose Playwright config does not name it', () => {
+    const old = buildMatrix('both', { android: false }).include.map((e) => e.id);
+    expect(old).toEqual([
+      'e2e-chromium-ubuntu-1',
+      'e2e-chromium-ubuntu-2',
+      'e2e-webkit-ubuntu-1',
+      'e2e-webkit-ubuntu-2',
+      'e2e-webkit-iphone-ubuntu-1',
+      'e2e-webkit-iphone-ubuntu-2',
+      'e2e-webkit-iphone-macos-1',
+      'e2e-webkit-iphone-macos-2',
+    ]);
+    expect(configHasAndroid("projects: [{ name: 'chromium' }, { name: 'chromium-android', use: {} }]")).toBe(true);
+    expect(configHasAndroid('projects: [{ name: "chromium-android" }]')).toBe(true);
+    expect(configHasAndroid("projects: [{ name: 'chromium' }, { name: 'webkit-iphone' }]")).toBe(false);
+    expect(configHasAndroid(fs.readFileSync('playwright.config.ts', 'utf8'))).toBe(true);
+  });
+
+  it('runs chromium-android in Chromium as root only to install Roboto; every other container job as user 1001', () => {
+    expect(ANDROID_PROJECT).toBe('chromium-android');
+    for (const e of buildMatrix('both').include) {
+      expect(e.browser, e.id).toBe(e.project.startsWith('chromium') ? 'chromium' : 'webkit');
+      if (e.project === ANDROID_PROJECT) {
+        expect(e.containerOptions, e.id).toBe('--user 0 --ipc=host');
+        expect(e.fonts, e.id).toBe('roboto');
+        expect(e.advisory, e.id).toBe(false);
+        expect(e.os, e.id).toBe('ubuntu');
+      } else {
+        expect(e.fonts, e.id).toBe('');
+        if (e.os === 'ubuntu') expect(e.containerOptions, e.id).toBe('--user 1001 --ipc=host');
+      }
+    }
   });
 
   it('uses only the standard runners, with limits under the 6-hour job limit', () => {
@@ -501,6 +539,38 @@ describe('gate workflow file', () => {
     expect(unit).not.toMatch(/container:/);
   });
 
+  it('takes the e2e container user from the matrix, keeps perf as user 1001, and installs Roboto only for Android', () => {
+    const e2e = jobs().find((j) => j.name === 'e2e-ubuntu')?.block ?? '';
+    expect(e2e).toMatch(/\n {4}container:\n {6}image: .+\n {6}options: \$\{\{ matrix\.containerOptions \}\}\n/);
+    const perf = jobs().find((j) => j.name === 'perf')?.block ?? '';
+    expect(perf).toMatch(/\n {4}container:\n {6}image: .+\n {6}options: --user 1001 --ipc=host\n/);
+    const steps = e2e.split('\n      - name: ');
+    const fonts = steps.find((s) => /fonts-roboto/.test(s)) ?? '';
+    expect(fonts).toMatch(/\n {8}if: matrix\.fonts == 'roboto'\n/);
+    expect(fonts).toMatch(/\n {8}timeout-minutes: \d+\n/);
+    expect(fonts).toMatch(/apt-get install -y --no-install-recommends fonts-roboto/);
+    expect(fonts).toMatch(/FONTCONFIG_FILE=\$GITHUB_WORKSPACE\/gate\/scripts\/ci\/fonts-android\.conf/);
+    expect(fonts).toMatch(/GATE_FONTS=roboto/);
+    // after the gate's tooling is checked out (the fontconfig file comes from it), before the tests
+    const at = (re: RegExp) => steps.findIndex((s) => re.test(s));
+    expect(at(/fonts-roboto/)).toBeGreaterThan(at(/^Check out the gate's tooling/));
+    expect(at(/fonts-roboto/)).toBeLessThan(at(/^e2e tests/));
+    // nothing else in the workflow installs packages
+    expect(WORKFLOW.match(/apt-get install/g)).toHaveLength(1);
+  });
+
+  it('has a fontconfig file that puts Roboto first for system-ui and sans-serif, on top of the system setup', () => {
+    const conf = fs.readFileSync('scripts/ci/fonts-android.conf', 'utf8');
+    expect(conf).toMatch(/<include ignore_missing="no">\/etc\/fonts\/fonts\.conf<\/include>/);
+    for (const family of ['system-ui', 'sans-serif']) {
+      expect(conf).toMatch(
+        new RegExp(
+          `<test qual="any" name="family"><string>${family}</string></test>\\s*<edit name="family" mode="prepend_first" binding="strong"><string>Roboto</string></edit>`,
+        ),
+      );
+    }
+  });
+
   it('makes the macOS jobs advisory: on by default, never failing the run', () => {
     expect(WORKFLOW).toMatch(/\n {6}iphone_runner:\n(?: {8}.+\n)*? {8}default: both\n/);
     const mac = jobs().find((j) => j.name === 'e2e-macos')?.block ?? '';
@@ -523,7 +593,7 @@ describe('gate known flakes', () => {
     for (const f of flakes) {
       expect(f.file).toMatch(/\.spec\.ts$/);
       expect(f.projects.length).toBeGreaterThan(0);
-      for (const p of f.projects) expect(['chromium', 'webkit', 'webkit-iphone']).toContain(p);
+      for (const p of f.projects) expect(['chromium', 'webkit', 'webkit-iphone', 'chromium-android']).toContain(p);
     }
   });
 });

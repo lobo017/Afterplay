@@ -1,5 +1,6 @@
 import path from 'node:path';
 import { expect, test, type Page } from '@playwright/test';
+import { PHONE_SIZES, phoneSize, type PhoneSize } from './helpers/device';
 
 // Play on a phone (audit 2026-12-13, round 1, item 2): scroll, fit, Play reachable. Up to 760 px wide:
 // - starting a game, or coming back to Play from another screen, shows the page from the top;
@@ -12,10 +13,7 @@ import { expect, test, type Page } from '@playwright/test';
 //   the top bar and the bottom nav; the waiting board has the same cap, so it does not jump when Play is pressed.
 
 const SCREENSHOT_DIR = path.join('test-results', 'phone-play-layout-screens');
-const SIZES = [
-  { width: 390, height: 844 },
-  { width: 375, height: 667 },
-];
+// The phone sizes: 390x844 and 375x667, or 412x839 and 360x740 on chromium-android (tests/e2e/helpers/device.ts)
 const START_FEN = 'rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1';
 const ACTION_BUTTONS = ['btn-hint', 'btn-takeback', 'btn-flip-board', 'play-menu'];
 
@@ -129,8 +127,12 @@ const DESKTOP_ORDER = {
   actionsBeforeTabs: false,
 };
 
-for (const size of SIZES) {
-  test.describe(`Play on a phone: scroll and fit (${size.width}x${size.height})`, () => {
+for (const slot of PHONE_SIZES) {
+  test.describe(`Play on a phone: scroll and fit (${slot.title})`, () => {
+    let size: PhoneSize = { ...slot.iphone };
+    test.beforeEach(() => {
+      size = phoneSize(slot);
+    });
     test('a fresh Play tab shows Play between the top bar and the nav, at the top of the page', async ({ page }) => {
       await openPlay(page, size);
       await expect(page.getByTestId('new-game-card')).toBeVisible();
@@ -284,7 +286,8 @@ for (const size of SIZES) {
       await expect(page.getByTestId('move-history-list')).toBeVisible();
     });
 
-    if (size.height === 667) {
+    if (slot === PHONE_SIZES[1]) {
+      // the short phone (375x667; 360x740 on Android)
       test('a board square is at least 40 px', async ({ page }) => {
         await openPlay(page, size);
         const setup = await boardSize(page);

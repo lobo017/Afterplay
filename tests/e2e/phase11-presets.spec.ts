@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { devices, expect, test, type Page } from '@playwright/test';
+import { isIphoneProject } from './helpers/device';
 import { skipStoryLanding } from './helpers/landing';
 import { startServer, waitForOfflineReady, type Server } from './helpers/server';
 
@@ -10,8 +11,6 @@ import { startServer, waitForOfflineReady, type Server } from './helpers/server'
 // (the Home Screen app shows it on its first launch); "Continue in Safari" shows the welcome there instead.
 const SCREENSHOT_DIR = path.join('test-results', 'phase11-screens');
 const SAMPLE = '/start/sample/';
-
-const isPhoneProject = () => test.info().project.name === 'webkit-iphone';
 
 async function screenshot(page: Page, name: string): Promise<void> {
   fs.mkdirSync(SCREENSHOT_DIR, { recursive: true });
@@ -222,7 +221,7 @@ test.describe('Phase 11 — presets and the first-run link', () => {
     page,
     browser,
   }) => {
-    if (isPhoneProject()) {
+    if (isIphoneProject()) {
       // A first visit: a fresh iPhone context without the project's "guide seen" storage state
       const context = await browser.newContext({
         ...devices['iPhone 13'],
@@ -276,7 +275,7 @@ test.describe('Phase 11 — presets and the first-run link', () => {
   test('iPhone: the guide closed with Done shows no welcome in Safari; the Home Screen app shows it on its first launch', async ({
     browser,
   }) => {
-    test.skip(!isPhoneProject(), 'the Home Screen path exists only on an iPhone');
+    test.skip(!isIphoneProject(), 'the Home Screen path exists only on an iPhone');
     const iphone = {
       ...devices['iPhone 13'],
       baseURL: test.info().project.use.baseURL,

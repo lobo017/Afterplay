@@ -1,5 +1,6 @@
 import path from 'node:path';
 import { expect, test, type Page } from '@playwright/test';
+import { PHONE_SIZES, phoneSize, type PhoneSize } from './helpers/device';
 
 // The game in progress survives a reload, or iOS closing the app (audit 2026-12-13, round 1, item 1). It is kept in one
 // localStorage key, `wc.liveGame.v1`: after every move (off the move's frame), and at once when the page is hidden or
@@ -9,10 +10,7 @@ import { expect, test, type Page } from '@playwright/test';
 // stored at the next start, once. Premoves are not kept.
 
 const SCREENSHOT_DIR = path.join('test-results', 'phone-live-game-screens');
-const SIZES = [
-  { width: 390, height: 844 },
-  { width: 375, height: 667 },
-];
+// The phone sizes: 390x844 and 375x667, or 412x839 and 360x740 on chromium-android (tests/e2e/helpers/device.ts)
 const KEY = 'wc.liveGame.v1';
 const SAMPLE = '/start/sample/';
 const START_FEN = 'rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1';
@@ -121,8 +119,12 @@ async function startGame(page: Page): Promise<void> {
   await expect(page.getByTestId('game-view')).toBeVisible();
 }
 
-for (const size of SIZES) {
-  test.describe(`a game in progress survives a reload, at ${size.width}x${size.height}`, () => {
+for (const slot of PHONE_SIZES) {
+  test.describe(`a game in progress survives a reload, at ${slot.title}`, () => {
+    let size: PhoneSize = { ...slot.iphone };
+    test.beforeEach(() => {
+      size = phoneSize(slot);
+    });
     test('the restored game is the same game, with its own bot, clocks, hints and options, paused on Play', async ({
       page,
     }) => {

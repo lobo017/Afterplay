@@ -477,8 +477,8 @@ follow-ups and Phase 9 result list.
 ### Automated checks on Juno, body (moved 2026-12-15)
 
 Unit, e2e and perf runs and batch studies run on the university's SLURM cluster (Juno), in the pinned Playwright container: `hpc/` (see
-[hpc/README.md](../hpc/README.md)), rules in AGENTS.md, the full log (plan, setup attempts, every gate attempt with job IDs) in
-[phase-9](progress/phase-9.md). Jobs: `wc-unit` (typecheck, lint, format, build, unit), `wc-e2e`, `wc-e2e-repeat`, `wc-perf`, `wc-calibrate`,
+[hpc/README.md](../../hpc/README.md)), rules in AGENTS.md, the full log (plan, setup attempts, every gate attempt with job IDs) in
+[phase-9](phase-9.md). Jobs: `wc-unit` (typecheck, lint, format, build, unit), `wc-e2e`, `wc-e2e-repeat`, `wc-perf`, `wc-calibrate`,
 `wc-puzzles` (new `scripts/verify-puzzles.mjs`), `wc-summarize`; each has its own build, port and scratch folder and writes to
 `results/<job-id>/` outside the repo. **`wc-calibrate` and `wc-puzzles` are built but have not been run yet.**
 - **Closing gate, final (all on `cefe783`; each result's `meta.json` commit checked, `repo-changes.txt` empty):** wc-unit 505665 (592/592),
@@ -505,7 +505,7 @@ Unit, e2e and perf runs and batch studies run on the university's SLURM cluster 
    10:08 the next morning, with even its own `timeout 2700` not firing. The whole process tree is frozen while the laptop sits
    idle and locked. A system-required request does not prevent it; a long run needs the display held on too (done for the final
    e2e run). The test also had real weak spots and now fails in seconds on a silent, dead or timed-out engine.
-4. **Phase 9 budgets** (all in [phase-9](progress/phase-9.md)): frame time p95 16.71–16.97 ms; input latency 0.6–1.4 ms;
+4. **Phase 9 budgets** (all in [phase-9](phase-9.md)): frame time p95 16.71–16.97 ms; input latency 0.6–1.4 ms;
    idle 0 rAF; startup 95–490 ms (budget 1,500); 50 games: +0.2–0.3 MB (JIT code), DOM and listeners flat; review of an
    81-ply game 17.4–17.9 s (budget ~30); main-thread time 1.4–3.1 ms per frame (120 Hz has 8.3).
 5. **Spec audit:** two **Partial**: *no task over 50 ms* (none in 16 flows; page load still has the browser's one-time audio

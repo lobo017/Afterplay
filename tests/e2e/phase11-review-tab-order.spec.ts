@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { expect, test, type Page } from '@playwright/test';
+import { isTouchProject } from './helpers/device';
 
 // The Review tab of a reviewed game reads like a story: the banner, "How you played" (open by default), the accuracy
 // cards, the key moments, the flow of the game, the repertoire note, then the "Review as" bar. On wide screens the
@@ -20,7 +21,7 @@ const SECOND = `[White "Cy"]
 
 1. d4 d5 2. c4 e6 3. Nc3 Nf6 4. Bg5 Be7 5. e3 O-O 6. Nf3 h6 7. Bh4 b6 8. cxd5 exd5 9. Bd3 Bb7 10. O-O Nbd7 *`;
 
-const touch = () => test.info().project.name === 'webkit-iphone';
+const touch = isTouchProject;
 const SIZES = [
   { width: 375, height: 667 },
   { width: 390, height: 844 },

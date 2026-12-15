@@ -1,9 +1,10 @@
 import { expect, test, type Page } from '@playwright/test';
+import { isTouchProject } from './helpers/device';
 
 // The review speed names carry no seconds anywhere: the Review tab, Settings › How thorough and the Games list.
 const NAMES = ['Quick', 'Standard', 'Deep'];
 
-const touch = () => test.info().project.name === 'webkit-iphone';
+const touch = isTouchProject;
 
 async function press(page: Page, testId: string): Promise<void> {
   const el = page.getByTestId(testId);

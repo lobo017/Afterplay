@@ -1,5 +1,6 @@
 import { expect, test, type BrowserContext, type Page } from '@playwright/test';
 import { SITE_URL } from './helpers/site';
+import { isTouchProject } from './helpers/device';
 
 // Popups and the Games tabs on small screens. Every popup, sheet, menu and overlay that covers the page has an X at its
 // top right (44 × 44 px or more, named "Close", or "Close <title>" where the popup's name is part of it), fits the
@@ -16,7 +17,7 @@ const PHONES = [
   { width: 390, height: 844 },
   { width: 375, height: 667 },
 ] as const;
-const touch = () => test.info().project.name === 'webkit-iphone';
+const touch = isTouchProject;
 
 const QUEEN_BLUNDER_PGN = `[Event "Review sign check"]
 [White "White"]

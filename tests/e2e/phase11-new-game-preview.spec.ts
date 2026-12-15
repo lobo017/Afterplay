@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { expect, test, type Page } from '@playwright/test';
+import { isTouchProject } from './helpers/device';
 
 // The Play tab's New game card and the board beside it: every choice shows on the waiting board at once (the
 // opponent's name, style and rating, both clocks, my side and the board's direction), and a bot keeps its name when the
@@ -8,7 +9,7 @@ import { expect, test, type Page } from '@playwright/test';
 // The Gambit Goblin 1200 Gambiteer, Lady Zugzwang 1800 Aggressive).
 const SCREENSHOT_DIR = path.join('test-results', 'phase11-screens');
 
-const touch = () => test.info().project.name === 'webkit-iphone';
+const touch = isTouchProject;
 
 async function press(page: Page, testId: string): Promise<void> {
   const el = page.getByTestId(testId);

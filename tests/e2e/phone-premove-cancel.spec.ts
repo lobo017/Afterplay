@@ -1,5 +1,6 @@
 import path from 'node:path';
 import { expect, test, type Page } from '@playwright/test';
+import { PHONE_SIZES, isTouchProject, phoneSize } from './helpers/device';
 
 // Cancelling premoves on a touch screen (audit 2026-12-13, round 1, item 4). A touch screen has no right-click and no
 // Escape, so:
@@ -14,13 +15,8 @@ import { expect, test, type Page } from '@playwright/test';
 // Every count up to 20 leaves at least 8 px beside the eval pill. The banner stays a live region for screen readers.
 
 const SCREENSHOT_DIR = path.join('test-results', 'phone-premove-cancel-screens');
-const SIZES = [
-  { width: 390, height: 844 },
-  { width: 375, height: 667 },
-];
+// The phone sizes: 390x844 and 375x667, or 412x839 and 360x740 on chromium-android (tests/e2e/helpers/device.ts)
 const START_FEN = 'rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1';
-
-const isIphone = () => test.info().project.name === 'webkit-iphone';
 
 /**
  * Opens Play with me as Black and the bot (White) to move, thinking for `botDelayMs`: premoves are what I can play.
@@ -163,12 +159,13 @@ test.describe('Premove cancel on a touch screen', () => {
   // Chromium as a touch device; the iPhone project is one already
   test.use({ hasTouch: true });
 
-  for (const size of SIZES) {
-    const at = `${size.width}x${size.height}`;
+  for (const slot of PHONE_SIZES) {
+    const at = slot.title;
 
     test(`${at}: the chip counts the queue, keeps "Thinking…" in view and the header's height, and Cancel clears`, async ({
       page,
     }) => {
+      const size = phoneSize(slot);
       await openGame(page, size);
       const chip = page.getByTestId('premove-chip');
       await expect(chip).toBeHidden();
@@ -245,6 +242,7 @@ test.describe('Premove cancel on a touch screen', () => {
     test(`${at}: a tap on a square that is not a premove target clears the queue and the selection`, async ({
       page,
     }) => {
+      const size = phoneSize(slot);
       await openGame(page, size);
       const chip = page.getByTestId('premove-chip');
 
@@ -284,6 +282,7 @@ test.describe('Premove cancel on a touch screen', () => {
     test(`${at}: tapping my own piece selects it and keeps the queue; tapping it again deselects it; a premove square adds`, async ({
       page,
     }) => {
+      const size = phoneSize(slot);
       await openGame(page, size);
       await queueByTaps(page, [['e7', 'e5']]);
 
@@ -310,6 +309,7 @@ test.describe('Premove cancel on a touch screen', () => {
     });
 
     test(`${at}: a press that starts a drag does not clear the queue`, async ({ page }) => {
+      const size = phoneSize(slot);
       await openGame(page, size);
       await queueByTaps(page, [['e7', 'e5']]);
 
@@ -336,6 +336,7 @@ test.describe('Premove cancel on a touch screen', () => {
     test(`${at}: with the queue full, a tap on the selected piece's premove square keeps the queue`, async ({
       page,
     }) => {
+      const size = phoneSize(slot);
       await openGame(page, size);
       await page.evaluate(() => window.__wizardChessPlay!.controller.setMaxPremoves(1));
       await queueByTaps(page, [['e7', 'e5']]);
@@ -356,6 +357,7 @@ test.describe('Premove cancel on a touch screen', () => {
     });
 
     test(`${at}: the chip leaves once the queue has played`, async ({ page }) => {
+      const size = phoneSize(slot);
       test.setTimeout(90_000);
       await openGame(page, size, 6_000);
       await queueByTaps(page, [
@@ -384,7 +386,7 @@ test.describe('Premove cancel on a touch screen', () => {
 
 test.describe('Premove cancel with a mouse', () => {
   test.beforeEach(() => {
-    test.skip(isIphone(), 'a desktop mouse: the Chromium project');
+    test.skip(isTouchProject(), 'a desktop mouse: the desktop projects');
   });
 
   test('1440x900: a click on an empty square clears the queue', async ({ page }) => {

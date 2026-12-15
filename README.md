@@ -97,9 +97,10 @@ tab. The engine's queue orders the work (live analysis first, then reviews, then
 Games list); a review started on the board pauses live analysis until it ends. Settings › About shows the
 profile in use.
 
-The e2e suite runs in three Playwright projects: `chromium`, `webkit` (desktop Safari's engine) and
-`webkit-iphone` (an iPhone 13: 390 × 664, touch, iPhone user agent). The capture extension's tests are
-Chromium-only. Playwright's WebKit is not Safari on a real iPhone (no memory limit, no Home Screen mode),
+The e2e suite runs in four Playwright projects: `chromium`, `webkit` (desktop Safari's engine),
+`webkit-iphone` (an iPhone 13: 390 × 664, touch, iPhone user agent) and `chromium-android` (a Pixel 7: 412 × 839, touch,
+Android Chrome user agent; the phone, touch and overlay specs only, listed in `playwright.config.ts`). The capture
+extension's tests are Chromium-only. Playwright's WebKit is not Safari on a real iPhone (no memory limit, no Home Screen mode),
 so the target phone is still checked by hand.
 
 ### Presets and first-run links
@@ -201,7 +202,7 @@ npm run typecheck   # TypeScript strict type checking
 npm run lint        # ESLint zero-warning check
 npm test            # Vitest unit tests
 npm run build       # Production build to dist/
-npm run test:e2e    # Playwright end-to-end tests (chromium, webkit, webkit-iphone; one project: -- --project=webkit)
+npm run test:e2e    # Playwright end-to-end tests (chromium, webkit, webkit-iphone, chromium-android; one project: -- --project=webkit)
 ```
 
 Slower measurement scripts, kept out of `npm test`:
@@ -238,8 +239,11 @@ The full check of a commit runs on GitHub's standard hosted runners: `.github/wo
 default is `both`). One run does the following:
 
 - typecheck, lint, format check, build and the unit tests;
-- the e2e suite twice each on `chromium`, `webkit` and `webkit-iphone`, on ubuntu-24.04 inside the Playwright image of
-  the commit's Playwright version (`mcr.microsoft.com/playwright:v<version>-noble`, as on Juno);
+- the e2e suite twice each on `chromium`, `webkit`, `webkit-iphone` and `chromium-android`, on ubuntu-24.04 inside the
+  Playwright image of the commit's Playwright version (`mcr.microsoft.com/playwright:v<version>-noble`, as on Juno); the
+  Android jobs first install Ubuntu's `fonts-roboto` and make it the system font (`scripts/ci/fonts-android.conf`), as
+  root in their container, and `tests/e2e/android-fonts.spec.ts` checks that it took (older commits without the
+  project run without these jobs);
 - `webkit-iphone` twice more on macOS, **advisory**: shown in its own section of the report and never part of the
   verdict;
 - the four perf scripts, **report-only**: shared runners have noisy frame timing, so the numbers are shown beside the

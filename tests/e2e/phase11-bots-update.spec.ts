@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { expect, test, type Page } from '@playwright/test';
+import { isTouchProject } from './helpers/device';
 
 // The bots-only update: a device that applied a link under an older build takes the link's newer bot list when a NEW
 // build of the app runs, and nothing else changes. Everything here is invented: made-up bots and ratings, and four
@@ -69,7 +70,7 @@ const NEW_PRESET = {
   },
 };
 
-const touch = () => test.info().project.name === 'webkit-iphone';
+const touch = isTouchProject;
 async function press(page: Page, testId: string): Promise<void> {
   const el = page.getByTestId(testId);
   if (touch()) await el.tap();

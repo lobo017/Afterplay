@@ -2,6 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { expect, test, type Locator, type Page, type Route } from '@playwright/test';
 import { SITE_URL } from './helpers/site';
+import { isTouchProject } from './helpers/device';
 
 // Train › My mistakes. (1) The move I played in the game stays highlighted on the board, in the colors the Review gives a
 // played move (the last move's amber squares): from the start, after a wrong try, with a hint, with the solution shown,
@@ -20,7 +21,7 @@ const SAMPLE = '/start/sample/';
 const SAMPLE_HISTORY = path.join('public', 'start', 'sample', 'history.json');
 /** A folder OUTSIDE the repository for screenshots; with it unset nothing is saved. */
 const LOOK_DIR = process.env.PHASE_LOOK_DIR ?? '';
-const touch = () => test.info().project.name === 'webkit-iphone';
+const touch = isTouchProject;
 
 async function look(page: Page, name: string): Promise<void> {
   if (LOOK_DIR === '') return;

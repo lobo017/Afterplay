@@ -21,33 +21,53 @@ export const EXPECTED_STEPS = {
   perf: ['build', 'perf-drag', 'perf-review', 'perf-tasks', 'perf-memory'],
 };
 
+/** The Android project (Chrome on a Pixel 7), gating on ubuntu since audit round 2. */
+export const ANDROID_PROJECT = 'chromium-android';
+
 /**
- * The e2e matrix. Gating, on ubuntu in the pinned Playwright image (as on Juno): chromium, webkit and webkit-iphone,
- * twice each. Advisory, with iphone_runner "both" (the default): webkit-iphone twice on macOS, whose results are
- * reported under "macOS (advisory)" and never count in the verdict. Each entry carries its own id (the artifact names
- * use it) and its limits.
+ * The container user of the ubuntu e2e jobs: the image's ordinary user (1001), as on Juno, except chromium-android,
+ * which runs as root only so that it can install Ubuntu's fonts-roboto (the image has no Roboto, and an Android phone
+ * sets its text in it). The job is thrown away afterwards, and Playwright runs Chromium without its sandbox either way.
  */
-export function buildMatrix(iphoneRunner = 'both') {
+const CONTAINER_USER = '--user 1001 --ipc=host';
+const CONTAINER_ROOT = '--user 0 --ipc=host';
+
+/** Whether a commit's playwright.config.ts has the Android project (gates on older commits run without it). */
+export function configHasAndroid(configText) {
+  return new RegExp(`name:\\s*['"]${ANDROID_PROJECT}['"]`).test(String(configText ?? ''));
+}
+
+/**
+ * The e2e matrix. Gating, on ubuntu in the pinned Playwright image (as on Juno): chromium, webkit, webkit-iphone and
+ * (when the tested commit has it) chromium-android, twice each. Advisory, with iphone_runner "both" (the default):
+ * webkit-iphone twice on macOS, whose results are reported under "macOS (advisory)" and never count in the verdict.
+ * Each entry carries its own id (the artifact names use it), its limits, its container user and its font setup.
+ */
+export function buildMatrix(iphoneRunner = 'both', { android = true } = {}) {
   if (!['both', 'ubuntu'].includes(iphoneRunner)) {
     throw new Error(`iphone_runner must be both or ubuntu (got ${JSON.stringify(iphoneRunner)})`);
   }
   const entry = (project, os, run) => {
     const limits = LIMITS[os];
+    const isAndroid = project === ANDROID_PROJECT;
     return {
       id: `e2e-${project}-${os}-${run}`,
       project,
       os,
       run,
       runner: os === 'macos' ? MACOS_RUNNER : UBUNTU_RUNNER,
-      browser: project === 'chromium' ? 'chromium' : 'webkit',
+      browser: project.startsWith('chromium') ? 'chromium' : 'webkit',
       advisory: os === 'macos',
       jobMinutes: limits.job,
       stepMinutes: limits.step,
       globalTimeoutMs: limits.global * 60_000,
+      containerOptions: os === 'macos' ? '' : isAndroid ? CONTAINER_ROOT : CONTAINER_USER,
+      fonts: isAndroid ? 'roboto' : '',
     };
   };
   const include = [];
-  for (const project of ['chromium', 'webkit', 'webkit-iphone']) {
+  const projects = ['chromium', 'webkit', 'webkit-iphone', ...(android ? [ANDROID_PROJECT] : [])];
+  for (const project of projects) {
     for (const run of [1, 2]) include.push(entry(project, 'ubuntu', run));
   }
   if (iphoneRunner === 'both') for (const run of [1, 2]) include.push(entry('webkit-iphone', 'macos', run));

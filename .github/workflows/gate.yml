@@ -166,7 +166,8 @@ jobs:
 
   e2e-ubuntu:
     # Gating: inside the pinned Playwright image of the tested commit's Playwright version (browsers, fonts and Node
-    # as on Juno), as an ordinary user like Juno's jobs
+    # as on Juno), as an ordinary user like Juno's jobs; chromium-android runs as root only to install Roboto (the
+    # matrix entry's containerOptions and fonts, scripts/ci/gate-lib.mjs)
     if: github.event_name == 'workflow_dispatch'
     needs: resolve
     name: ${{ matrix.id }}
@@ -176,7 +177,7 @@ jobs:
     runs-on: ubuntu-24.04
     container:
       image: mcr.microsoft.com/playwright:v${{ needs.resolve.outputs.pw }}-noble
-      options: --user 1001 --ipc=host
+      options: ${{ matrix.containerOptions }}
     timeout-minutes: ${{ matrix.jobMinutes }}
     env:
       GATE_JOB: ${{ matrix.id }}
@@ -213,6 +214,16 @@ jobs:
         run: node gate/scripts/ci/meta.mjs app "$RESULTS"
       - name: Privacy guard (checkout)
         run: node gate/scripts/ci/privacy-guard.mjs checkout --app app --results "$RESULTS"
+      - name: Roboto as the system font (chromium-android)
+        # An Android phone sets its text in Roboto; the image has none. tests/e2e/android-fonts.spec.ts checks the result.
+        if: matrix.fonts == 'roboto'
+        timeout-minutes: 5
+        run: |
+          apt-get update
+          apt-get install -y --no-install-recommends fonts-roboto
+          fc-cache -f
+          echo "FONTCONFIG_FILE=$GITHUB_WORKSPACE/gate/scripts/ci/fonts-android.conf" >> "$GITHUB_ENV"
+          echo "GATE_FONTS=roboto" >> "$GITHUB_ENV"
       - name: npm ci
         working-directory: app
         run: npm ci --no-audit --no-fund

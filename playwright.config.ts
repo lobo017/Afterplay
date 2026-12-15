@@ -4,6 +4,29 @@ import { SITE_PORT, SITE_URL, pageChannel } from './tests/e2e/helpers/site';
 const channel = pageChannel();
 /** Specs that load the capture extension (a Chrome MV3 extension: Chromium only). */
 const CHROME_ONLY_SPECS = [/phase5b-extension\.spec/, /phase5b-live-capture\.spec/, /phase5b-delivery\.spec/];
+/** Specs that check the Android project's own setup (the gate's Roboto font): chromium-android only. */
+const ANDROID_ONLY_SPECS = [/android-fonts\.spec/];
+/**
+ * What chromium-android runs: the phone specs (layout, live game, premoves, resign, eval pill), the touch and overlay
+ * specs, the shell's routes, the Games list (the phone engine profile also applies to an Android user agent), and the
+ * Android specs (android-*, back-gesture).
+ */
+const ANDROID_SPECS = [
+  /phone-.*\.spec/,
+  /play-eval-off\.spec/,
+  /phase11-iphone\.spec/,
+  /phase11-drag-accuracy\.spec/,
+  /phase11-overlays\.spec/,
+  /phase11-story-open\.spec/,
+  /phase11-review-pages\.spec/,
+  /phase11-open-game\.spec/,
+  /phase11-stored-fold\.spec/,
+  /phase11-phases\.spec/,
+  /phase6b-shell\.spec/,
+  /phase5b-games\.spec/,
+  /android-.*\.spec/,
+  /back-gesture\.spec/,
+];
 /**
  * Playwright's WebKit runs these tests 1.5-3× slower than Chromium (each locator click waits for the element to be
  * stable, 300-500 ms), so a test that takes 15-20 s in Chromium can take over 30 s. Tests that set their own limit keep it.
@@ -43,6 +66,7 @@ export default defineConfig({
   projects: [
     {
       name: 'chromium',
+      testIgnore: ANDROID_ONLY_SPECS,
       use: {
         ...devices['Desktop Chrome'],
         ...(channel ? { channel } : {}),
@@ -53,19 +77,31 @@ export default defineConfig({
     // iPhone user agent, so the app picks its phone engine profile). The capture extension is Chrome-only.
     {
       name: 'webkit',
-      testIgnore: CHROME_ONLY_SPECS,
+      testIgnore: [...CHROME_ONLY_SPECS, ...ANDROID_ONLY_SPECS],
       timeout: WEBKIT_TEST_TIMEOUT_MS,
       use: { ...devices['Desktop Safari'], storageState: storage(LANDING_SKIPPED) },
     },
     {
       name: 'webkit-iphone',
-      testIgnore: CHROME_ONLY_SPECS,
+      testIgnore: [...CHROME_ONLY_SPECS, ...ANDROID_ONLY_SPECS],
       timeout: WEBKIT_TEST_TIMEOUT_MS,
       use: {
         ...devices['iPhone 13'],
         // The first-run "Add to Home Screen" guide would cover the board in every test; its own test opens a
         // context without this (tests/e2e/phase11-iphone.spec.ts).
         storageState: storage(INSTALL_GUIDE_SEEN, LANDING_SKIPPED),
+      },
+    },
+    // Chrome on an Android phone (Pixel 7: 412 × 839, scale 2.625, touch, Android Chrome user agent, so the app picks
+    // its phone engine profile), on a subset of the specs. In the gate the text is set in Roboto, as on a phone
+    // (tests/e2e/android-fonts.spec.ts checks that); on the laptop it is the installed Chrome with Windows fonts.
+    {
+      name: 'chromium-android',
+      testMatch: ANDROID_SPECS,
+      use: {
+        ...devices['Pixel 7'],
+        ...(channel ? { channel } : {}),
+        storageState: storage(LANDING_SKIPPED),
       },
     },
   ],

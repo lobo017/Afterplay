@@ -3,6 +3,7 @@ import path from 'node:path';
 import { expect, test, type Page, type Route } from '@playwright/test';
 import { saveMyAccounts } from './helpers/accounts';
 import { SITE_URL } from './helpers/site';
+import { isTouchProject } from './helpers/device';
 
 // Accuracy by game phase: the Story's "Game phases" card, its place in the wide "How well you play" grid, and the Insights
 // card. The sample link's history (30 invented games for "ada-sample") gets invented summaries with phase numbers; every
@@ -18,7 +19,7 @@ const SAMPLE = '/start/sample/';
 const SAMPLE_HISTORY = path.join('public', 'start', 'sample', 'history.json');
 /** A folder OUTSIDE the repository for screenshots; with it unset nothing is saved. */
 const LOOK_DIR = process.env.PHASE_LOOK_DIR ?? '';
-const touch = () => test.info().project.name === 'webkit-iphone';
+const touch = isTouchProject;
 
 async function look(page: Page, name: string, testId?: string): Promise<void> {
   if (LOOK_DIR === '') return;

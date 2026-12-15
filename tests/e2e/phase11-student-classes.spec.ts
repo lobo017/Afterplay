@@ -1,5 +1,6 @@
 import path from 'node:path';
 import { expect, test, type Page } from '@playwright/test';
+import { isTouchProject } from './helpers/device';
 
 // One named bot whose rating and opening book follow the time class the Time chip makes (Bullet, Blitz, Rapid).
 // Everything here is invented: a made-up bot, made-up ratings and four one-move books of moves an engine would hardly
@@ -64,7 +65,7 @@ const PRESET = {
   },
 };
 
-const touch = () => test.info().project.name === 'webkit-iphone';
+const touch = isTouchProject;
 
 async function press(page: Page, testId: string): Promise<void> {
   const el = page.getByTestId(testId);

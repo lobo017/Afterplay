@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { devices, expect, test, type Page } from '@playwright/test';
+import { isIphoneProject, isTouchProject } from './helpers/device';
 import { skipStoryLanding } from './helpers/landing';
 
 // Phase 11 stage 2: iPhone support. Runs in every project; the parts that only make sense on a phone (one engine, the
@@ -10,7 +11,8 @@ const SCREENSHOT_DIR = path.join('test-results', 'phase11-screens');
 const START_FEN = 'rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1';
 const PAUSE_NOTE = 'Analysis is paused while the review runs.';
 
-const isPhoneProject = () => test.info().project.name === 'webkit-iphone';
+/** The phone engine profile: an iPhone or Android phone user agent (src/engine/engine-profile.ts), the touch projects. */
+const isPhoneProfile = isTouchProject;
 
 async function screenshot(page: Page, name: string): Promise<void> {
   fs.mkdirSync(SCREENSHOT_DIR, { recursive: true });
@@ -45,7 +47,7 @@ test.describe('Phase 11 — iPhone support', () => {
     });
     await openSettingsAbout(page);
     const profileText = page.getByTestId('stat-engine-profile');
-    if (isPhoneProject()) {
+    if (isPhoneProfile()) {
       expect(engines).toMatchObject({ botShared: true, reviewShared: true, hashMb: 16, isolated: true });
       expect(engines.threads).toBeGreaterThanOrEqual(1);
       expect(engines.threads).toBeLessThanOrEqual(2);
@@ -69,7 +71,7 @@ test.describe('Phase 11 — iPhone support', () => {
     await expect(page.getByTestId('review-panel')).toHaveAttribute('data-state', 'running');
     const note = () => page.evaluate(() => window.__wizardChessAnalysis!.controller.getLivePausedNote());
 
-    if (!isPhoneProject()) {
+    if (!isPhoneProfile()) {
       // A desktop keeps live analysis running on its own engine during a review
       expect(await note()).toBeNull();
       await expect(page.getByTestId('review-panel')).toHaveAttribute('data-state', 'done', { timeout: 120_000 });
@@ -134,7 +136,7 @@ test.describe('Phase 11 — iPhone support', () => {
     browser,
     page,
   }) => {
-    if (isPhoneProject()) {
+    if (isIphoneProject()) {
       // A first visit: a fresh iPhone context without the project's "guide seen" storage state
       const context = await browser.newContext({
         ...devices['iPhone 13'],
@@ -182,7 +184,7 @@ test.describe('Phase 11 — iPhone support', () => {
   test('touch on a phone: tap to move, a premove by taps while the bot thinks, the board fits the screen', async ({
     page,
   }) => {
-    test.skip(!isPhoneProject(), 'real touch input: the iPhone project');
+    test.skip(!isTouchProject(), 'real touch input: a touch project');
     await openApp(page);
     await page.evaluate((fen) => {
       const c = window.__wizardChessPlay!.controller;
@@ -240,7 +242,10 @@ test.describe('Phase 11 — iPhone support', () => {
     await tap(target.to);
     await expect.poll(async () => (await mainLine())[4], { timeout: 20_000 }).toBe(target.san);
 
-    // Safari would zoom in on a focused small field: the viewport stops that on iOS (pinching still zooms)
-    expect(await page.locator('meta[name="viewport"]').getAttribute('content')).toContain('maximum-scale=1');
+    // Safari would zoom in on a focused small field: the viewport stops that on iOS (pinching still zooms). Only on iOS
+    // (src/ui/install-guide.ts): on Android, maximum-scale=1 would also stop pinch zoom, so it is left out there.
+    const viewport = await page.locator('meta[name="viewport"]').getAttribute('content');
+    if (isIphoneProject()) expect(viewport).toContain('maximum-scale=1');
+    else expect(viewport).not.toContain('maximum-scale');
   });
 });

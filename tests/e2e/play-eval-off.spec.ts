@@ -1,13 +1,11 @@
 import { expect, test, type Page } from '@playwright/test';
+import { PHONE_SIZES, phoneSize, type PhoneSize } from './helpers/device';
 
 // The eval pill and the Live evaluation setting (audit 2026-12-13, round 1, item 3). With Live evaluation off (the
 // default) the pill shows "–" in its slot, never the bot's own search score; the score is still kept for takeback and the
 // draw-offer rule. With it on, a takeback puts back the score stored with the ply it returns to (Legacy Bug #6).
 
-const SIZES = [
-  { width: 390, height: 844 },
-  { width: 375, height: 667 },
-];
+// The phone sizes: 390x844 and 375x667, or 412x839 and 360x740 on chromium-android (tests/e2e/helpers/device.ts)
 const OFF = '–';
 const OFF_TITLE = 'Live evaluation is off';
 const ON_TITLE = "Evaluation (White's point of view)";
@@ -43,8 +41,12 @@ async function setLiveEval(page: Page, on: boolean): Promise<void> {
   else await toggle.uncheck();
 }
 
-for (const size of SIZES) {
-  test.describe(`Play — the eval pill and Live evaluation (${size.width}x${size.height})`, () => {
+for (const slot of PHONE_SIZES) {
+  test.describe(`Play — the eval pill and Live evaluation (${slot.title})`, () => {
+    let size: PhoneSize = { ...slot.iphone };
+    test.beforeEach(() => {
+      size = phoneSize(slot);
+    });
     test('with Live evaluation off (the default) the pill shows no score after bot moves and a takeback', async ({
       page,
     }) => {

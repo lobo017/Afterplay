@@ -1,7 +1,8 @@
 import { expect, test } from '@playwright/test';
+import { isTouchProject } from './helpers/device';
 
 // The wording pass: "Tap" on a touch screen and "Click" with a mouse, and no capture-extension banner on the hosted site.
-const touchProject = () => test.info().project.name === 'webkit-iphone';
+const touchProject = isTouchProject;
 
 test.describe('Wording: Tap or Click, and the capture banner', () => {
   test('captions say Tap on the phone project and Click on the desktop projects', async ({ page }) => {

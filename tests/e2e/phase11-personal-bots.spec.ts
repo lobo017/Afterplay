@@ -1,4 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
+import { isTouchProject } from './helpers/device';
 
 // Personal bots: a preset bot with its own opening book (src/preset/preset.ts `books`, src/engine/bot-profile.ts).
 // Everything here is invented: a made-up bot and a two-move book of moves an engine would hardly choose (1...h5 and
@@ -272,7 +273,7 @@ const SIX_PRESET = {
 const SIX_BY_RATING = ['Warm-up', 'Even Match', 'Your Student', 'Your level', 'Peak you', 'The Boss'];
 const STYLE_LABELS = { aggressive: 'Aggressive', gambiteer: 'Gambiteer', solid: 'Solid' } as const;
 
-const isTouch = () => test.info().project.name === 'webkit-iphone';
+const isTouch = isTouchProject;
 
 async function press(page: Page, testId: string): Promise<void> {
   const el = page.getByTestId(testId);

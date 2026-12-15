@@ -1,6 +1,6 @@
 ---
 name: github-gate
-description: Run the gate for a commit on GitHub Actions - check gh auth, push, start .github/workflows/gate.yml (static checks, unit, e2e chromium/webkit/webkit-iphone x2, report-only perf), wait, verify and report the results, then deploy a preview. Use when asked to "run the gate", "gate this commit" or to gate a stage or phase. Only on the owner's go for that gate.
+description: Run the gate for a commit on GitHub Actions - check gh auth, push, start .github/workflows/gate.yml (static checks, unit, e2e chromium/webkit/webkit-iphone/chromium-android x2, report-only perf), wait, verify and report the results, then deploy a preview. Use when asked to "run the gate", "gate this commit" or to gate a stage or phase. Only on the owner's go for that gate.
 ---
 
 # GitHub gate
@@ -60,6 +60,9 @@ timeout 60 gh workflow run gate.yml --ref main -f commit=<full sha> [-f iphone_r
 `iphone_runner` defaults to `both`: every project runs twice on ubuntu-24.04 inside the pinned Playwright image of the
 tested commit (`mcr.microsoft.com/playwright:v<version>-noble`, the image Juno used: its browsers, fonts and Node), and
 webkit-iphone also runs twice on macOS as **advisory** (reported under "macOS (advisory)", never in the verdict).
+chromium-android (a Pixel 7, a subset of the specs) runs only when the tested commit's `playwright.config.ts` names it;
+its jobs run as root in the container only to install `fonts-roboto`, and its font guard
+(`tests/e2e/android-fonts.spec.ts`) must pass there, not skip.
 `ubuntu` leaves the macOS jobs out. Find the run by its name (`Gate <commit> (<iphone_runner>)`):
 
 ```

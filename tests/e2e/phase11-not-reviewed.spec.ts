@@ -1,9 +1,10 @@
 import { expect, test, type Page } from '@playwright/test';
+import { isTouchProject } from './helpers/device';
 
 // One meaning of "not reviewed" in the Train tab's card and the Games list: a game counts as reviewed when it has a
 // review summary stored in advance or a review made here, and the variant games the Story leaves out (Chess960) never
 // count as waiting for a review. Every game here is invented.
-const touch = () => test.info().project.name === 'webkit-iphone';
+const touch = isTouchProject;
 
 async function press(page: Page, testId: string): Promise<void> {
   const el = page.getByTestId(testId);

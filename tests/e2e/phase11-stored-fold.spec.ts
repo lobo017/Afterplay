@@ -4,6 +4,7 @@ import { Chess } from 'chess.js';
 import { expect, test, type Page, type Route } from '@playwright/test';
 import { saveMyAccounts } from './helpers/accounts';
 import { SITE_URL } from './helpers/site';
+import { isTouchProject } from './helpers/device';
 
 // A game with a summary made in advance, opened with no review on this device, shows everything the summary holds at
 // once and with no tap: the accuracy and its tiles, "How you played" (the classes the summary counts), accuracy by game
@@ -22,7 +23,7 @@ const SAMPLE = '/start/sample/';
 const SAMPLE_HISTORY = path.join('public', 'start', 'sample', 'history.json');
 /** A folder OUTSIDE the repository for screenshots; with it unset nothing is saved. */
 const LOOK_DIR = process.env.PHASE_LOOK_DIR ?? '';
-const touch = () => test.info().project.name === 'webkit-iphone';
+const touch = isTouchProject;
 const tap = () => (touch() ? 'Tap' : 'Click');
 
 async function look(page: Page, name: string, testId?: string): Promise<void> {

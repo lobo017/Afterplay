@@ -5,12 +5,12 @@
 //   GATE_COMMIT     dispatch input: a commit id (7-40 hex digits) or empty for the head of main
 //   GATE_IPHONE     dispatch input: both (ubuntu gating + macOS advisory) or ubuntu
 //   GITHUB_SHA      the pushed commit (push)
-// Writes sha, short, pw, matrix_ubuntu, matrix_macos, has_macos, jobs (gating) and advisory to $GITHUB_OUTPUT (and
+// Writes sha, short, android, pw, matrix_ubuntu, matrix_macos, has_macos, jobs (gating) and advisory to $GITHUB_OUTPUT (and
 // prints them).
 import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import process from 'node:process';
-import { advisoryJobs, buildMatrix, expectedJobs, splitMatrix } from './gate-lib.mjs';
+import { advisoryJobs, buildMatrix, configHasAndroid, expectedJobs, splitMatrix } from './gate-lib.mjs';
 
 const git = (...args) => {
   const res = spawnSync('git', args, { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 });
@@ -44,15 +44,21 @@ if (!lock.ok) fail('the commit has no package-lock.json');
 const pw = JSON.parse(lock.out).packages?.['node_modules/@playwright/test']?.version;
 if (!pw || !/^\d+\.\d+\.\d+$/.test(pw)) fail('no @playwright/test version in package-lock.json');
 
+// chromium-android only where the tested commit's Playwright config has it (gates on older commits keep working)
+const config = git('show', `${sha}:playwright.config.ts`);
+if (!config.ok) fail('the commit has no playwright.config.ts');
+const android = configHasAndroid(config.out);
+
 let matrix;
 try {
-  matrix = buildMatrix(iphone);
+  matrix = buildMatrix(iphone, { android });
 } catch (err) {
   fail(err.message);
 }
 const outputs = {
   sha,
   short: sha.slice(0, 10),
+  android: String(android),
   pw,
   matrix_ubuntu: JSON.stringify(splitMatrix(matrix).ubuntu),
   matrix_macos: JSON.stringify(splitMatrix(matrix).macos),
