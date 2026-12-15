@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import {
   ALLOWED_RUNNERS,
+  advisoryJobs,
   buildMatrix,
   combine,
   combinedSummary,
@@ -14,6 +15,7 @@ import {
   perfMetrics,
   perfOutcome,
   perfSection,
+  splitMatrix,
   summarizePlaywrightReport,
   type JobMeta,
   type JobResult,
@@ -120,22 +122,29 @@ function perfJob(): JobResult {
 const FLAKES: KnownFlake[] = [
   { file: 'a.spec.ts', line: 20, titleIncludes: 'the flaky one', projects: ['webkit-iphone'] },
 ];
-const ONE_PROJECT = { include: buildMatrix('macos').include.filter((e) => e.project === 'webkit-iphone') };
+const ONE_PROJECT = {
+  include: buildMatrix('ubuntu').include.filter((e) => e.project === 'webkit-iphone'),
+};
 
 describe('gate matrix', () => {
-  it('runs chromium and webkit twice on ubuntu and webkit-iphone twice where asked', () => {
-    const ids = (r: string) => buildMatrix(r).include.map((e) => e.id);
-    expect(ids('macos')).toEqual([
+  it('runs every project twice on ubuntu, and webkit-iphone twice on macOS as advisory by default', () => {
+    const ubuntu = [
       'e2e-chromium-ubuntu-1',
       'e2e-chromium-ubuntu-2',
       'e2e-webkit-ubuntu-1',
       'e2e-webkit-ubuntu-2',
-      'e2e-webkit-iphone-macos-1',
-      'e2e-webkit-iphone-macos-2',
-    ]);
-    expect(ids('ubuntu').slice(4)).toEqual(['e2e-webkit-iphone-ubuntu-1', 'e2e-webkit-iphone-ubuntu-2']);
-    expect(ids('both')).toHaveLength(8);
-    expect(() => buildMatrix('windows')).toThrow(/macos, ubuntu or both/);
+      'e2e-webkit-iphone-ubuntu-1',
+      'e2e-webkit-iphone-ubuntu-2',
+    ];
+    const macos = ['e2e-webkit-iphone-macos-1', 'e2e-webkit-iphone-macos-2'];
+    const both = buildMatrix();
+    expect(both.include.map((e) => e.id)).toEqual([...ubuntu, ...macos]);
+    expect(both.include.filter((e) => e.advisory).map((e) => e.id)).toEqual(macos);
+    expect(splitMatrix(both).ubuntu.include.map((e) => e.id)).toEqual(ubuntu);
+    expect(splitMatrix(both).macos.include.map((e) => e.id)).toEqual(macos);
+    expect(buildMatrix('ubuntu').include.map((e) => e.id)).toEqual(ubuntu);
+    expect(() => buildMatrix('macos')).toThrow(/both or ubuntu/);
+    expect(() => buildMatrix('windows')).toThrow(/both or ubuntu/);
   });
 
   it('uses only the standard runners, with limits under the 6-hour job limit', () => {
@@ -148,13 +157,19 @@ describe('gate matrix', () => {
     expect(ALLOWED_RUNNERS.some((r) => /large|xlarge|-arm$|intel/.test(r))).toBe(false);
   });
 
-  it('expects static-unit on a push, and every job on a gate', () => {
-    expect(expectedJobs('push', buildMatrix('macos'))).toEqual(['static-unit']);
-    expect(expectedJobs('workflow_dispatch', buildMatrix('macos'))).toEqual([
+  it('expects static-unit on a push, and every gating job on a gate, with macOS apart as advisory', () => {
+    expect(expectedJobs('push', buildMatrix())).toEqual(['static-unit']);
+    expect(advisoryJobs('push', buildMatrix())).toEqual([]);
+    expect(expectedJobs('workflow_dispatch', buildMatrix())).toEqual([
       'static-unit',
-      ...buildMatrix('macos').include.map((e) => e.id),
+      ...buildMatrix('ubuntu').include.map((e) => e.id),
       'perf',
     ]);
+    expect(advisoryJobs('workflow_dispatch', buildMatrix())).toEqual([
+      'e2e-webkit-iphone-macos-1',
+      'e2e-webkit-iphone-macos-2',
+    ]);
+    expect(advisoryJobs('workflow_dispatch', buildMatrix('ubuntu'))).toEqual([]);
   });
 });
 
@@ -188,14 +203,14 @@ describe('gate reports', () => {
 describe('gate verdict', () => {
   const run = (results: JobResult[], expected: string[]) =>
     combine({ results, expected, sha: SHA, event: 'workflow_dispatch', knownFlakes: FLAKES });
-  const ids = ['e2e-webkit-iphone-macos-1', 'e2e-webkit-iphone-macos-2'];
+  const ids = ['e2e-webkit-iphone-ubuntu-1', 'e2e-webkit-iphone-ubuntu-2'];
 
   it('passes when every job passed, and perf never counts', () => {
     const out = run(
       [
         unitJob(),
-        e2eJob('webkit-iphone', 'macos', 1, [OK('x')]),
-        e2eJob('webkit-iphone', 'macos', 2, [OK('x')]),
+        e2eJob('webkit-iphone', 'ubuntu', 1, [OK('x')]),
+        e2eJob('webkit-iphone', 'ubuntu', 2, [OK('x')]),
         perfJob(),
       ],
       expectedJobs('workflow_dispatch', ONE_PROJECT),
@@ -210,8 +225,8 @@ describe('gate verdict', () => {
     const out = run(
       [
         unitJob(),
-        e2eJob('webkit-iphone', 'macos', 1, [OK('the flaky one', 20)]),
-        e2eJob('webkit-iphone', 'macos', 2, [FAIL('the flaky one', 20)]),
+        e2eJob('webkit-iphone', 'ubuntu', 1, [OK('the flaky one', 20)]),
+        e2eJob('webkit-iphone', 'ubuntu', 2, [FAIL('the flaky one', 20)]),
       ],
       ['static-unit', ...ids],
     );
@@ -224,8 +239,8 @@ describe('gate verdict', () => {
     const both = run(
       [
         unitJob(),
-        e2eJob('webkit-iphone', 'macos', 1, [FAIL('the flaky one', 20)]),
-        e2eJob('webkit-iphone', 'macos', 2, [FAIL('the flaky one', 20)]),
+        e2eJob('webkit-iphone', 'ubuntu', 1, [FAIL('the flaky one', 20)]),
+        e2eJob('webkit-iphone', 'ubuntu', 2, [FAIL('the flaky one', 20)]),
       ],
       ['static-unit', ...ids],
     );
@@ -237,8 +252,8 @@ describe('gate verdict', () => {
     const fresh = run(
       [
         unitJob(),
-        e2eJob('webkit-iphone', 'macos', 1, [OK('x'), OK('y', 30)]),
-        e2eJob('webkit-iphone', 'macos', 2, [OK('x'), FAIL('y', 30)]),
+        e2eJob('webkit-iphone', 'ubuntu', 1, [OK('x'), OK('y', 30)]),
+        e2eJob('webkit-iphone', 'ubuntu', 2, [OK('x'), FAIL('y', 30)]),
       ],
       ['static-unit', ...ids],
     );
@@ -260,7 +275,7 @@ describe('gate verdict', () => {
   });
 
   it('is INCOMPLETE when a job is missing, tested another commit or changed the repo', () => {
-    const base = [unitJob(), e2eJob('webkit-iphone', 'macos', 1, [OK('x')])];
+    const base = [unitJob(), e2eJob('webkit-iphone', 'ubuntu', 1, [OK('x')])];
     expect(run(base, ['static-unit', ...ids]).verdict).toBe('INCOMPLETE');
     const other = run([unitJob({ testedSha: OTHER })], ['static-unit']);
     expect(other.verdict).toBe('INCOMPLETE');
@@ -282,6 +297,63 @@ describe('gate verdict', () => {
     const push = combine({ results: [unitJob()], expected: ['static-unit'], sha: SHA, event: 'push' });
     expect(push.verdict).toBe('PASS');
     expect(combinedSummary(push, [unitJob()], null)).toContain('## Push check (not a gate)');
+  });
+
+  it('reports the macOS jobs under "macOS (advisory)" and keeps their failures out of the verdict', () => {
+    const gating = [
+      unitJob(),
+      e2eJob('webkit-iphone', 'ubuntu', 1, [OK('x'), OK('y', 30)]),
+      e2eJob('webkit-iphone', 'ubuntu', 2, [OK('x'), OK('y', 30)]),
+    ];
+    const mac = [
+      e2eJob('webkit-iphone', 'macos', 1, [OK('x'), FAIL('y', 30)]),
+      e2eJob('webkit-iphone', 'macos', 2, [OK('x'), FAIL('y', 30)]),
+    ];
+    const advisory = ['e2e-webkit-iphone-macos-1', 'e2e-webkit-iphone-macos-2'];
+    const out = combine({
+      results: [...gating, ...mac],
+      expected: ['static-unit', ...ids],
+      advisory,
+      sha: SHA,
+      event: 'workflow_dispatch',
+      knownFlakes: FLAKES,
+    });
+    expect(out.verdict).toBe('PASS');
+    expect(out.failures).toEqual([]);
+    expect(out.advisory.failures.map((f) => [f.group, f.run, f.line, f.tag])).toEqual([
+      ['webkit-iphone on macos', 1, 30, 'NEW'],
+      ['webkit-iphone on macos', 2, 30, 'NEW'],
+    ]);
+    const md = combinedSummary(out, [...gating, ...mac], null);
+    const [main, adv] = md.split('### macOS (advisory)');
+    expect(main).not.toContain('macos');
+    expect(adv).toContain('not part of the verdict');
+    expect(adv).toContain('| e2e-webkit-iphone-macos-1 | not ok | 1 | 0 | 1 |');
+    expect(adv).toContain(
+      'webkit-iphone on macos, run 1: `a.spec.ts:30` › a describe block › y: Error: expected 1 [NEW]',
+    );
+
+    // A missing macOS job is a note, not INCOMPLETE; a privacy problem there still fails the run
+    const missing = combine({
+      results: gating,
+      expected: ['static-unit', ...ids],
+      advisory,
+      sha: SHA,
+      event: 'workflow_dispatch',
+    });
+    expect(missing.verdict).toBe('PASS');
+    expect(missing.advisory.notes).toHaveLength(2);
+    const leaked = e2eJob('webkit-iphone', 'macos', 1, [OK('x')]);
+    leaked.trust.privacyOk = false;
+    const out2 = combine({
+      results: [...gating, leaked],
+      expected: ['static-unit', ...ids],
+      advisory: ['e2e-webkit-iphone-macos-1'],
+      sha: SHA,
+      event: 'workflow_dispatch',
+    });
+    expect(out2.verdict).toBe('FAIL');
+    expect(out2.fail).toEqual(['e2e-webkit-iphone-macos-1: privacy guard found a problem (or did not run)']);
   });
 });
 
@@ -397,7 +469,7 @@ describe('gate workflow file', () => {
 
   it('uses only the standard runners, and every job has a time limit', () => {
     const list = jobs();
-    expect(list.map((j) => j.name)).toEqual(['resolve', 'static-unit', 'e2e', 'perf', 'report']);
+    expect(list.map((j) => j.name)).toEqual(['resolve', 'static-unit', 'e2e-ubuntu', 'e2e-macos', 'perf', 'report']);
     for (const { name, block } of list) {
       const runsOn = block.match(/\n {4}runs-on: (.+)\n/)?.[1];
       expect(
@@ -415,6 +487,26 @@ describe('gate workflow file', () => {
     const uses = [...WORKFLOW.matchAll(/uses: (\S+)/g)].map((m) => m[1] ?? '');
     expect(uses.length).toBeGreaterThan(0);
     for (const u of uses) expect(u).toMatch(/^actions\/[a-z-]+(\/[a-z]+)?@[0-9a-f]{40}$/);
+  });
+
+  it('runs the ubuntu e2e jobs and perf in the Playwright image of the tested commit, with no browser install', () => {
+    for (const name of ['e2e-ubuntu', 'perf']) {
+      const block = jobs().find((j) => j.name === name)?.block ?? '';
+      expect(block, name).toMatch(
+        /\n {4}runs-on: ubuntu-24\.04\n {4}container:\n {6}image: mcr\.microsoft\.com\/playwright:v\$\{\{ needs\.resolve\.outputs\.pw \}\}-noble\n/,
+      );
+      expect(block, name).not.toMatch(/playwright install|setup-node/);
+    }
+    const unit = jobs().find((j) => j.name === 'static-unit')?.block ?? '';
+    expect(unit).not.toMatch(/container:/);
+  });
+
+  it('makes the macOS jobs advisory: on by default, never failing the run', () => {
+    expect(WORKFLOW).toMatch(/\n {6}iphone_runner:\n(?: {8}.+\n)*? {8}default: both\n/);
+    const mac = jobs().find((j) => j.name === 'e2e-macos')?.block ?? '';
+    expect(mac).toMatch(/\n {4}continue-on-error: true\n/);
+    expect(mac).toMatch(/matrix: \$\{\{ fromJSON\(needs\.resolve\.outputs\.matrix_macos\) \}\}/);
+    expect(WORKFLOW).toMatch(/--advisory "\$GATE_ADVISORY"/);
   });
 
   it('keeps perf out of the verdict', () => {

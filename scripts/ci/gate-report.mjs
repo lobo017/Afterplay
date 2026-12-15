@@ -4,8 +4,10 @@
 //       summary.md and job-result.json for one job (also appended to $GITHUB_STEP_SUMMARY when set); exit 0
 //   node scripts/ci/gate-report.mjs verdict <results dir>
 //       exit 1 unless that job passed on its own (static-unit, e2e; perf is report-only and always passes)
-//   node scripts/ci/gate-report.mjs combine <dir of result-* folders> --sha <sha> --event <event> --matrix <json>
+//   node scripts/ci/gate-report.mjs combine <dir of result-* folders> --sha <sha> --event <event>
+//                                    --jobs <json list of gating job ids> [--advisory <json list of advisory job ids>]
 //       the whole run: summary.md and gate.json in <dir>, the summary also in $GITHUB_STEP_SUMMARY; exit 0 only on PASS
+//       (the advisory jobs, macOS webkit-iphone, are reported apart and never count)
 //   node scripts/ci/gate-report.mjs baseline <Juno perf results dir>
 //       prints the perf baseline JSON (how scripts/ci/juno-perf-baseline.json was made from job 581395)
 //
@@ -15,15 +17,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import process from 'node:process';
 import { fileURLToPath } from 'node:url';
-import {
-  buildMatrix,
-  combine,
-  combinedSummary,
-  expectedJobs,
-  jobResult,
-  jobSummary,
-  perfMetrics,
-} from './gate-lib.mjs';
+import { combine, combinedSummary, jobResult, jobSummary, perfMetrics } from './gate-lib.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const read = (file) => (fs.existsSync(file) ? fs.readFileSync(file, 'utf8') : null);
@@ -85,17 +79,17 @@ if (mode === 'job') {
 } else if (mode === 'combine') {
   const sha = option('sha');
   const event = option('event');
-  const matrixText = option('matrix');
-  if (!sha || !event) usage();
-  const matrix = matrixText ? JSON.parse(matrixText) : buildMatrix('macos');
-  const expected = expectedJobs(event, matrix);
+  const jobsText = option('jobs');
+  if (!sha || !event || !jobsText) usage();
+  const expected = JSON.parse(jobsText);
+  const advisory = JSON.parse(option('advisory') || '[]');
   // Each downloaded artifact is a folder of its own; a single one may also have landed in <dir> itself
   const folders = fs
     .readdirSync(dir, { withFileTypes: true })
     .filter((e) => e.isDirectory())
     .map((e) => path.join(dir, e.name));
   const results = [dir, ...folders].filter((d) => fs.existsSync(path.join(d, 'meta.json'))).map(loadJob);
-  const outcome = combine({ results, expected, sha, event, knownFlakes: knownFlakes() });
+  const outcome = combine({ results, expected, advisory, sha, event, knownFlakes: knownFlakes() });
   const summary = combinedSummary(outcome, results, baseline());
   fs.writeFileSync(path.join(dir, 'summary.md'), summary);
   fs.writeFileSync(

@@ -12,7 +12,7 @@ which override anything here. Read it before the first `gh` command of a session
 ## Rules that always apply
 
 - **Only on the owner's go**, for a named commit. The go covers this one gate: `gh workflow run gate.yml`, and `gh run
-  list` / `view` / `watch` / `download` for that run, and `gh run cancel` for a run you started. Anything else on GitHub
+  list` / `view` / `download` for that run, and `gh run cancel` for a run you started. Anything else on GitHub
   (`gh run rerun`, editing the workflow, repository or Actions settings, secrets) needs asking first.
 - **Every `gh` command has a timeout** (`timeout 60 gh …`, or the Bash tool's `timeout`), and runs non-interactively.
 - The repo is public: logs and artifacts are public. Never pass anything personal as an input, and never print a
@@ -54,10 +54,13 @@ Then `git fetch origin` and `git merge-base --is-ancestor <sha> origin/main` (ex
 ## 3. Start
 
 ```
-timeout 60 gh workflow run gate.yml --ref main -f commit=<full sha> [-f iphone_runner=macos|ubuntu|both]
+timeout 60 gh workflow run gate.yml --ref main -f commit=<full sha> [-f iphone_runner=both|ubuntu]
 ```
 
-`iphone_runner` defaults to `macos`. Find the run by its name (`Gate <commit> (<iphone_runner>)`):
+`iphone_runner` defaults to `both`: every project runs twice on ubuntu-24.04 inside the pinned Playwright image of the
+tested commit (`mcr.microsoft.com/playwright:v<version>-noble`, the image Juno used: its browsers, fonts and Node), and
+webkit-iphone also runs twice on macOS as **advisory** (reported under "macOS (advisory)", never in the verdict).
+`ubuntu` leaves the macOS jobs out. Find the run by its name (`Gate <commit> (<iphone_runner>)`):
 
 ```
 timeout 60 gh run list --workflow gate.yml --event workflow_dispatch --limit 5 --json databaseId,displayTitle,status,createdAt
@@ -67,15 +70,23 @@ Record the run id.
 
 ## 4. Wait
 
-Do not poll by hand. Wait in the background and be notified when it ends (an e2e job takes 25–60 min; the whole run
-about 45–65 min, longer on macOS):
+Wait in the background with a polling loop: `gh run view` every 2 minutes, with an overall limit of 150 minutes (an
+e2e job takes 25–55 min; the whole run about 55 min). Do not use `gh run watch`: in the first trial it exited 1 after
+about 19 minutes while the run was still going.
 
 ```
-timeout 9000 gh run watch <run id> --exit-status --interval 120
+id=<run id>; end=$(( $(date +%s) + 9000 ))
+while [ "$(date +%s)" -lt "$end" ]; do
+  s=$(timeout 60 gh run view "$id" --json status --jq .status) || s=error
+  [ "$s" = completed ] && break
+  sleep 120
+done
+timeout 60 gh run view "$id" --json status,conclusion --jq '.status + " " + (.conclusion // "")'
 ```
 
-(run with the Bash tool's `run_in_background`; its exit code is the run's conclusion). Or stop and let the owner ask for
-the results.
+Run it with the Bash tool's `run_in_background` (a timeout of 9,300 s, above the loop's own limit) and wait for its
+notification. The last line prints `completed <conclusion>`; anything else means the limit was reached: report that and
+stop (do not cancel or rerun the run without the owner's go). Or stop and let the owner ask for the results.
 
 ## 5. Read the results
 
@@ -109,17 +120,19 @@ Report in the same shape as the Juno gate:
 - every failure as `spec.ts:line` › title: first error line, with its tag: `[NEW]`, `[known flake, passed in run N]`
   or `[known flake, but it failed in every run]` (from `scripts/ci/known-flakes.json`);
 - the verdict: PASS, FAIL (new failures, or only known flakes: the owner's call), or INCOMPLETE;
+- macOS (advisory): its counts and failures from the report's own section, kept apart from the verdict;
 - perf: the table, labelled **report-only** (a shared GitHub runner; the Juno column is job 581395 on an exclusive node
   and does not transfer). Never call a perf number a pass or a fail.
 
-A failure that happens only on macOS (webkit-iphone) is a finding, not a flake, until shown otherwise: compare both
-macOS runs and, with `iphone_runner=both`, the ubuntu runs; read the error and the Playwright report; then fix the app,
-or fix a test tied to Linux fonts or metrics (with the reason written down), or show the runner is at fault.
+A failure that happens only on macOS (webkit-iphone, advisory) does not fail the gate, but it is a finding, not a flake,
+until shown otherwise: compare both macOS runs and the ubuntu runs; read the error and the Playwright report; then list
+it in docs/PROGRESS.md (audit round 2) to fix the app, fix a test tied to Linux fonts or metrics (with the reason
+written down), or show the runner is at fault.
 
 Write the result in docs/PROGRESS.md: run id, commit, counts per job, failures, verdict, perf numbers labelled with
 their machine.
 
-The gate passes only with the verdict PASS, or with only known flakes and the owner's acceptance.
+The gate passes only with the verdict PASS (the advisory macOS jobs do not count), or with only known flakes and the owner's acceptance.
 
 ## 8. Preview (only after a passing gate)
 

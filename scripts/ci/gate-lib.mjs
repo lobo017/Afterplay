@@ -22,12 +22,14 @@ export const EXPECTED_STEPS = {
 };
 
 /**
- * The e2e matrix: chromium and webkit twice each on ubuntu, webkit-iphone twice on macOS, on ubuntu, or on both.
- * Each entry carries its own id (the artifact names use it) and its limits.
+ * The e2e matrix. Gating, on ubuntu in the pinned Playwright image (as on Juno): chromium, webkit and webkit-iphone,
+ * twice each. Advisory, with iphone_runner "both" (the default): webkit-iphone twice on macOS, whose results are
+ * reported under "macOS (advisory)" and never count in the verdict. Each entry carries its own id (the artifact names
+ * use it) and its limits.
  */
-export function buildMatrix(iphoneRunner = 'macos') {
-  if (!['macos', 'ubuntu', 'both'].includes(iphoneRunner)) {
-    throw new Error(`iphone_runner must be macos, ubuntu or both (got ${JSON.stringify(iphoneRunner)})`);
+export function buildMatrix(iphoneRunner = 'both') {
+  if (!['both', 'ubuntu'].includes(iphoneRunner)) {
+    throw new Error(`iphone_runner must be both or ubuntu (got ${JSON.stringify(iphoneRunner)})`);
   }
   const entry = (project, os, run) => {
     const limits = LIMITS[os];
@@ -38,22 +40,38 @@ export function buildMatrix(iphoneRunner = 'macos') {
       run,
       runner: os === 'macos' ? MACOS_RUNNER : UBUNTU_RUNNER,
       browser: project === 'chromium' ? 'chromium' : 'webkit',
+      advisory: os === 'macos',
       jobMinutes: limits.job,
       stepMinutes: limits.step,
       globalTimeoutMs: limits.global * 60_000,
     };
   };
   const include = [];
-  for (const project of ['chromium', 'webkit']) for (const run of [1, 2]) include.push(entry(project, 'ubuntu', run));
-  const iphoneOn = iphoneRunner === 'both' ? ['macos', 'ubuntu'] : [iphoneRunner];
-  for (const os of iphoneOn) for (const run of [1, 2]) include.push(entry('webkit-iphone', os, run));
+  for (const project of ['chromium', 'webkit', 'webkit-iphone']) {
+    for (const run of [1, 2]) include.push(entry(project, 'ubuntu', run));
+  }
+  if (iphoneRunner === 'both') for (const run of [1, 2]) include.push(entry('webkit-iphone', 'macos', run));
   return { include };
 }
 
-/** Every job a run must deliver a result for: static-unit always; on a gate (dispatch) also each e2e job and perf. */
+/** The ubuntu (gating) and macOS (advisory) parts of a matrix, as the workflow's two e2e jobs take them. */
+export function splitMatrix(matrix) {
+  return {
+    ubuntu: { include: matrix.include.filter((e) => !e.advisory) },
+    macos: { include: matrix.include.filter((e) => e.advisory) },
+  };
+}
+
+/** Every job a run must deliver a result for: static-unit always; on a gate (dispatch) also each gating e2e job and perf. */
 export function expectedJobs(event, matrix) {
   if (event !== 'workflow_dispatch') return ['static-unit'];
-  return ['static-unit', ...matrix.include.map((e) => e.id), 'perf'];
+  return ['static-unit', ...matrix.include.filter((e) => !e.advisory).map((e) => e.id), 'perf'];
+}
+
+/** The advisory jobs of a run (macOS webkit-iphone): reported, never in the verdict. */
+export function advisoryJobs(event, matrix) {
+  if (event !== 'workflow_dispatch') return [];
+  return matrix.include.filter((e) => e.advisory).map((e) => e.id);
 }
 
 // --- helpers --------------------------------------------------------------------------------------
@@ -425,47 +443,18 @@ export function jobSummary(result, { knownFlakes = [], baseline = null } = {}) {
 
 // --- the whole run --------------------------------------------------------------------------------
 /**
- * The verdict of a run from every job's result.
- * - INCOMPLETE: a job is missing, or a trust check failed, or a run did not finish (its result is discarded).
- * - FAIL: a privacy problem, a failed static/unit step, or a failed test that is not a known flake which passed in
- *   the other run of its project (reason "new failures"); or only such known flakes (reason "only known flakes").
- * - PASS: everything else. Perf never counts.
+ * Failures of e2e runs, grouped by project and runner: a known flake counts as one only if it passed in another run
+ * of its group. Also notes runs whose e2e step failed without a failed test, and groups whose runs differ in total.
  */
-export function combine({ results, expected, sha, event, knownFlakes = [] }) {
-  const byId = new Map(results.map((r) => [r.id, r]));
-  const incomplete = [];
-  const fail = [];
-  for (const id of expected) {
-    const r = byId.get(id);
-    if (!r) {
-      incomplete.push(`${id}: no result (the job was cancelled, timed out or ended before writing it)`);
-      continue;
-    }
-    if (r.meta?.testedSha !== sha)
-      incomplete.push(`${id}: tested ${String(r.meta?.testedSha).slice(0, 10)}, not ${sha.slice(0, 10)}`);
-    if (!r.trust.commitMatches) incomplete.push(`${id}: the commit tested is not the commit requested`);
-    if (!r.trust.repoUnchanged) incomplete.push(`${id}: the job changed files in the repo (or did not record it)`);
-    if (!r.trust.privacyOk) fail.push(`${id}: privacy guard found a problem (or did not run)`);
-    if (r.kind === 'perf') continue;
-    if (r.missingSteps.length) incomplete.push(`${id}: did not finish ${r.missingSteps.join(', ')}`);
-    if (!r.tests) incomplete.push(`${id}: no test report`);
-    for (const e of r.tests?.runnerErrors ?? []) incomplete.push(`${id}: runner error: ${e}`);
-    const nonTestSteps = r.failedSteps.filter((s) => s !== 'e2e' && s !== 'unit');
-    if (nonTestSteps.length) fail.push(`${id}: failed steps ${nonTestSteps.join(', ')}`);
-    if (r.kind === 'static-unit' && r.tests?.failed) fail.push(`${id}: ${r.tests.failed} unit test(s) failed`);
-    if (r.kind === 'static-unit' && r.failedSteps.includes('unit') && r.tests && !r.tests.failed) {
-      fail.push(`${id}: the unit step failed without a failed test`);
-    }
-  }
-
-  // e2e: group the runs of one project on one runner; a known flake must have passed in another run of its group
-  const e2e = results.filter((r) => r.kind === 'e2e' && expected.includes(r.id) && r.tests);
+function classifyE2e(e2e, knownFlakes) {
   const groups = new Map();
   for (const r of e2e) {
     const key = `${r.meta.project} on ${r.meta.os}`;
     groups.set(key, [...(groups.get(key) ?? []), r]);
   }
-  const classified = [];
+  const failures = [];
+  const stepWithoutTest = [];
+  const totalsDiffer = [];
   for (const [group, runs] of groups) {
     runs.sort((a, b) => a.meta.run - b.meta.run);
     for (const r of runs) {
@@ -479,17 +468,89 @@ export function combine({ results, expected, sha, event, knownFlakes = [] }) {
             : known
               ? 'known flake, but it failed in every run'
               : 'NEW';
-        classified.push({ group, run: r.meta.run, id: r.id, ...f, tag, flake: Boolean(known && passedIn.length) });
+        failures.push({ group, run: r.meta.run, id: r.id, ...f, tag, flake: Boolean(known && passedIn.length) });
       }
       if (r.failedSteps.includes('e2e') && r.tests.failed === 0 && !r.tests.runnerErrors.length) {
-        fail.push(`${r.id}: the e2e step failed without a failed test`);
+        stepWithoutTest.push(`${r.id}: the e2e step failed without a failed test`);
       }
     }
     const totals = new Set(runs.map((r) => r.tests.total));
-    if (totals.size > 1) incomplete.push(`${group}: the runs have different totals (${[...totals].join(' vs ')})`);
+    if (totals.size > 1) totalsDiffer.push(`${group}: the runs have different totals (${[...totals].join(' vs ')})`);
   }
-  const newFailures = classified.filter((c) => !c.flake);
-  const flakes = classified.filter((c) => c.flake);
+  return { failures, stepWithoutTest, totalsDiffer };
+}
+
+/** Problems of a job's result that make it untrustworthy or unfinished (for the gating jobs: INCOMPLETE). */
+function untrusted(id, r, sha) {
+  const out = [];
+  if (r.meta?.testedSha !== sha)
+    out.push(`${id}: tested ${String(r.meta?.testedSha).slice(0, 10)}, not ${sha.slice(0, 10)}`);
+  if (!r.trust.commitMatches) out.push(`${id}: the commit tested is not the commit requested`);
+  if (!r.trust.repoUnchanged) out.push(`${id}: the job changed files in the repo (or did not record it)`);
+  if (r.kind === 'perf') return out;
+  if (r.missingSteps.length) out.push(`${id}: did not finish ${r.missingSteps.join(', ')}`);
+  if (!r.tests) out.push(`${id}: no test report`);
+  for (const e of r.tests?.runnerErrors ?? []) out.push(`${id}: runner error: ${e}`);
+  return out;
+}
+
+/**
+ * The verdict of a run from every job's result.
+ * - INCOMPLETE: a gating job is missing, or a trust check failed, or a run did not finish (its result is discarded).
+ * - FAIL: a privacy problem (in any job, advisory ones included), a failed static/unit step, or a failed test that is
+ *   not a known flake which passed in the other run of its project (reason "new failures"); or only such known flakes
+ *   (reason "only known flakes").
+ * - PASS: everything else.
+ * Perf never counts, and neither do the advisory jobs' tests (macOS webkit-iphone): they are reported apart.
+ */
+export function combine({ results, expected, advisory = [], sha, event, knownFlakes = [] }) {
+  const byId = new Map(results.map((r) => [r.id, r]));
+  const incomplete = [];
+  const fail = [];
+  for (const id of expected) {
+    const r = byId.get(id);
+    if (!r) {
+      incomplete.push(`${id}: no result (the job was cancelled, timed out or ended before writing it)`);
+      continue;
+    }
+    incomplete.push(...untrusted(id, r, sha));
+    if (!r.trust.privacyOk) fail.push(`${id}: privacy guard found a problem (or did not run)`);
+    if (r.kind === 'perf') continue;
+    const nonTestSteps = r.failedSteps.filter((s) => s !== 'e2e' && s !== 'unit');
+    if (nonTestSteps.length) fail.push(`${id}: failed steps ${nonTestSteps.join(', ')}`);
+    if (r.kind === 'static-unit' && r.tests?.failed) fail.push(`${id}: ${r.tests.failed} unit test(s) failed`);
+    if (r.kind === 'static-unit' && r.failedSteps.includes('unit') && r.tests && !r.tests.failed) {
+      fail.push(`${id}: the unit step failed without a failed test`);
+    }
+  }
+
+  const gating = classifyE2e(
+    results.filter((r) => r.kind === 'e2e' && expected.includes(r.id) && r.tests),
+    knownFlakes,
+  );
+  fail.push(...gating.stepWithoutTest);
+  incomplete.push(...gating.totalsDiffer);
+  const newFailures = gating.failures.filter((c) => !c.flake);
+  const flakes = gating.failures.filter((c) => c.flake);
+
+  // Advisory jobs: reported, never in the verdict, except a privacy problem (a leak is a leak in any job)
+  const advisoryNotes = [];
+  for (const id of advisory) {
+    const r = byId.get(id);
+    if (!r) {
+      advisoryNotes.push(`${id}: no result (the job was cancelled, timed out or ended before writing it)`);
+      continue;
+    }
+    advisoryNotes.push(...untrusted(id, r, sha));
+    if (!r.trust.privacyOk) fail.push(`${id}: privacy guard found a problem (or did not run)`);
+    const nonTestSteps = r.failedSteps.filter((s) => s !== 'e2e');
+    if (nonTestSteps.length) advisoryNotes.push(`${id}: failed steps ${nonTestSteps.join(', ')}`);
+  }
+  const adv = classifyE2e(
+    results.filter((r) => r.kind === 'e2e' && advisory.includes(r.id) && r.tests),
+    knownFlakes,
+  );
+  advisoryNotes.push(...adv.stepWithoutTest, ...adv.totalsDiffer);
 
   let verdict;
   let reason;
@@ -506,22 +567,21 @@ export function combine({ results, expected, sha, event, knownFlakes = [] }) {
     verdict = 'PASS';
     reason = event === 'workflow_dispatch' ? 'every check passed' : 'static checks and unit tests passed';
   }
-  return { verdict, reason, sha, event, incomplete, fail, failures: classified, expected };
+  return {
+    verdict,
+    reason,
+    sha,
+    event,
+    incomplete,
+    fail,
+    failures: gating.failures,
+    expected,
+    advisory: { jobs: advisory, notes: advisoryNotes, failures: adv.failures },
+  };
 }
 
-/** The combined summary: the same shape as a Juno gate report. */
-export function combinedSummary(outcome, results, baseline) {
-  const gate = outcome.event === 'workflow_dispatch';
-  const md = [
-    gate
-      ? `## Gate on \`${outcome.sha.slice(0, 10)}\`: ${outcome.verdict}`
-      : `## Push check (not a gate) on \`${outcome.sha.slice(0, 10)}\`: ${outcome.verdict}`,
-    '',
-    `**${outcome.verdict}**: ${outcome.reason}.`,
-    '',
-  ];
-  const byId = new Map(results.map((r) => [r.id, r]));
-  const rows = outcome.expected
+function jobRows(ids, byId) {
+  return ids
     .filter((id) => byId.get(id)?.kind !== 'perf')
     .map((id) => {
       const r = byId.get(id);
@@ -537,18 +597,45 @@ export function combinedSummary(outcome, results, baseline) {
         dur !== undefined ? fmtSec(dur) : '',
       ];
     });
-  md.push(table(['job', 'result', 'passed', 'skipped', 'failed', 'test time'], rows));
+}
+
+const failureLine = (f) => `- ${f.group}, run ${f.run}: \`${f.file}:${f.line}\` › ${f.title}: ${f.message} [${f.tag}]`;
+
+/** The combined summary: the same shape as a Juno gate report, then macOS (advisory), then perf. */
+export function combinedSummary(outcome, results, baseline) {
+  const gate = outcome.event === 'workflow_dispatch';
+  const md = [
+    gate
+      ? `## Gate on \`${outcome.sha.slice(0, 10)}\`: ${outcome.verdict}`
+      : `## Push check (not a gate) on \`${outcome.sha.slice(0, 10)}\`: ${outcome.verdict}`,
+    '',
+    `**${outcome.verdict}**: ${outcome.reason}.`,
+    '',
+  ];
+  const byId = new Map(results.map((r) => [r.id, r]));
+  const head = ['job', 'result', 'passed', 'skipped', 'failed', 'test time'];
+  md.push(table(head, jobRows(outcome.expected, byId)));
   if (outcome.incomplete.length) md.push('', 'Incomplete:', ...outcome.incomplete.map((l) => `- ${l}`));
   if (outcome.fail.length) md.push('', 'Failed checks:', ...outcome.fail.map((l) => `- ${l}`));
-  if (outcome.failures.length) {
-    md.push('', 'Failed tests:');
-    for (const f of outcome.failures)
-      md.push(`- ${f.group}, run ${f.run}: \`${f.file}:${f.line}\` › ${f.title}: ${f.message} [${f.tag}]`);
-  }
+  if (outcome.failures.length) md.push('', 'Failed tests:', ...outcome.failures.map(failureLine));
   const unit = byId.get('static-unit');
   if (unit?.tests?.failures?.length) {
     md.push('', 'Failed unit tests:');
     for (const f of unit.tests.failures) md.push(`- \`${f.file}\` › ${f.title}: ${f.message}`);
+  }
+  const adv = outcome.advisory ?? { jobs: [], notes: [], failures: [] };
+  if (adv.jobs.length) {
+    md.push(
+      '',
+      '### macOS (advisory)',
+      '',
+      'webkit-iphone on macOS (SF Pro, the WebKit macOS port): reported for information, not part of the verdict. A ' +
+        'failure seen only here is a finding until it is explained.',
+      '',
+      table(head, jobRows(adv.jobs, byId)),
+    );
+    if (adv.notes.length) md.push('', 'Notes:', ...adv.notes.map((l) => `- ${l}`));
+    if (adv.failures.length) md.push('', 'Failed tests:', ...adv.failures.map(failureLine));
   }
   if (gate) md.push('', ...perfSection(byId.get('perf')?.perf ?? null, baseline));
   return md.join('\n') + '\n';

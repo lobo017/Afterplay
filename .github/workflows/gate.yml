@@ -1,10 +1,12 @@
 # The gate (AGENTS.md, "The gate"; .claude/skills/github-gate/SKILL.md). It replaces the Juno gate (hpc/, kept for
-# reference). A gate is a manual run (workflow_dispatch) started on the owner's go: static checks and unit tests, e2e
-# chromium x2 and webkit x2 on ubuntu, webkit-iphone x2 on macOS (or ubuntu, or both), perf (report-only), and a
-# combined report with the verdict. A push to main runs static checks and unit tests only; that is not a gate.
+# reference). A gate is a manual run (workflow_dispatch) started on the owner's go: static checks and unit tests; e2e
+# chromium, webkit and webkit-iphone twice each on ubuntu, inside the pinned Playwright image as on Juno; webkit-iphone
+# twice on macOS (advisory: reported, never in the verdict); perf (report-only, in the same image); and a combined
+# report with the verdict. A push to main runs static checks and unit tests only; that is not a gate.
 #
 # The tested commit is checked out in app/ and run unchanged; the gate's own tooling (scripts/ci/) comes from the
-# workflow's ref, checked out in gate/. Standard GitHub-hosted runners only, read-only token, no secrets.
+# workflow's ref, checked out in gate/. Results and reports go to results/ and report/ beside them (paths relative to
+# the workspace, which also hold inside the containers). Standard GitHub-hosted runners only, read-only token.
 name: Gate
 
 run-name: >-
@@ -21,11 +23,11 @@ on:
         default: ''
         type: string
       iphone_runner:
-        description: 'Where webkit-iphone runs'
+        description: 'both = webkit-iphone on ubuntu (gating) and on macOS (advisory); ubuntu = without macOS'
         required: false
-        default: macos
+        default: both
         type: choice
-        options: [macos, ubuntu, both]
+        options: [both, ubuntu]
   push:
     branches: [main]
     paths-ignore: ['docs/**', '**/*.md']
@@ -49,8 +51,11 @@ jobs:
       sha: ${{ steps.resolve.outputs.sha }}
       short: ${{ steps.resolve.outputs.short }}
       pw: ${{ steps.resolve.outputs.pw }}
-      matrix: ${{ steps.resolve.outputs.matrix }}
+      matrix_ubuntu: ${{ steps.resolve.outputs.matrix_ubuntu }}
+      matrix_macos: ${{ steps.resolve.outputs.matrix_macos }}
+      has_macos: ${{ steps.resolve.outputs.has_macos }}
       jobs: ${{ steps.resolve.outputs.jobs }}
+      advisory: ${{ steps.resolve.outputs.advisory }}
     steps:
       - name: Check out the repo (full history, to find the commit)
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -58,7 +63,7 @@ jobs:
           path: gate
           fetch-depth: 0
           persist-credentials: false
-      - name: Resolve the commit, its Playwright version and the e2e matrix
+      - name: Resolve the commit, its Playwright version and the e2e matrices
         id: resolve
         working-directory: gate
         env:
@@ -77,7 +82,7 @@ jobs:
       GATE_SHA: ${{ needs.resolve.outputs.sha }}
     steps:
       - name: Results folder
-        run: echo "RESULTS=$RUNNER_TEMP/results" >> "$GITHUB_ENV"
+        run: echo "RESULTS=$GITHUB_WORKSPACE/results" >> "$GITHUB_ENV"
       - name: Check out the commit under test
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -152,21 +157,26 @@ jobs:
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: result-static-unit
-          path: ${{ runner.temp }}/results
+          path: results
           retention-days: 30
           if-no-files-found: warn
       - name: Verdict of this job
         if: always()
         run: node gate/scripts/ci/gate-report.mjs verdict "$RESULTS"
 
-  e2e:
+  e2e-ubuntu:
+    # Gating: inside the pinned Playwright image of the tested commit's Playwright version (browsers, fonts and Node
+    # as on Juno), as an ordinary user like Juno's jobs
     if: github.event_name == 'workflow_dispatch'
     needs: resolve
     name: ${{ matrix.id }}
     strategy:
       fail-fast: false
-      matrix: ${{ fromJSON(needs.resolve.outputs.matrix) }}
-    runs-on: ${{ matrix.runner }}
+      matrix: ${{ fromJSON(needs.resolve.outputs.matrix_ubuntu) }}
+    runs-on: ubuntu-24.04
+    container:
+      image: mcr.microsoft.com/playwright:v${{ needs.resolve.outputs.pw }}-noble
+      options: --user 1001 --ipc=host
     timeout-minutes: ${{ matrix.jobMinutes }}
     env:
       GATE_JOB: ${{ matrix.id }}
@@ -175,12 +185,12 @@ jobs:
       GATE_PROJECT: ${{ matrix.project }}
       GATE_OS: ${{ matrix.os }}
       GATE_RUN: ${{ matrix.run }}
-      GATE_RUNNER: ${{ matrix.runner }}
+      GATE_RUNNER: ${{ matrix.runner }} (playwright:v${{ needs.resolve.outputs.pw }}-noble)
     steps:
-      - name: Results folder
+      - name: Results folders
         run: |
-          echo "RESULTS=$RUNNER_TEMP/results" >> "$GITHUB_ENV"
-          echo "REPORT=$RUNNER_TEMP/report" >> "$GITHUB_ENV"
+          echo "RESULTS=$GITHUB_WORKSPACE/results" >> "$GITHUB_ENV"
+          echo "REPORT=$GITHUB_WORKSPACE/report" >> "$GITHUB_ENV"
       - name: Check out the commit under test
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -194,12 +204,11 @@ jobs:
           path: gate
           sparse-checkout: scripts/ci
           persist-credentials: false
-      - name: Node
-        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+      - name: npm cache
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
-          node-version: 26
-          cache: npm
-          cache-dependency-path: app/package-lock.json
+          path: ~/.npm
+          key: npm-container-${{ needs.resolve.outputs.pw }}-${{ hashFiles('app/package-lock.json') }}
       - name: Trust check (the commit tested)
         run: node gate/scripts/ci/meta.mjs app "$RESULTS"
       - name: Privacy guard (checkout)
@@ -207,33 +216,7 @@ jobs:
       - name: npm ci
         working-directory: app
         run: npm ci --no-audit --no-fund
-      - name: Playwright browser cache
-        id: pwcache
-        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: ${{ runner.os == 'macOS' && '~/Library/Caches/ms-playwright' || '~/.cache/ms-playwright' }}
-          key: pw-${{ runner.os }}-${{ runner.arch }}-${{ needs.resolve.outputs.pw }}-${{ matrix.browser }}
-      - name: Install the browser (cache miss)
-        id: pwinstall
-        if: steps.pwcache.outputs.cache-hit != 'true'
-        working-directory: app
-        env:
-          BROWSER: ${{ matrix.browser }}
-        run: npx --no-install playwright install --with-deps "$BROWSER"
-      - name: Save the browser cache
-        if: steps.pwinstall.outcome == 'success'
-        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: ${{ runner.os == 'macOS' && '~/Library/Caches/ms-playwright' || '~/.cache/ms-playwright' }}
-          key: pw-${{ runner.os }}-${{ runner.arch }}-${{ needs.resolve.outputs.pw }}-${{ matrix.browser }}
-      - name: Install the browser's system libraries (cache hit, Linux)
-        if: steps.pwcache.outputs.cache-hit == 'true' && runner.os == 'Linux'
-        working-directory: app
-        env:
-          BROWSER: ${{ matrix.browser }}
-        run: npx --no-install playwright install-deps "$BROWSER"
       - name: build
-        id: build
         timeout-minutes: 15
         working-directory: app
         run: bash ../gate/scripts/ci/step.sh "$RESULTS" build npm run build
@@ -243,15 +226,13 @@ jobs:
         timeout-minutes: ${{ matrix.stepMinutes }}
         working-directory: app
         env:
-          PLAYWRIGHT_JSON_OUTPUT_NAME: ${{ runner.temp }}/results/playwright-report.json
-          PLAYWRIGHT_HTML_OUTPUT_DIR: ${{ runner.temp }}/report/html
-          PLAYWRIGHT_HTML_REPORT: ${{ runner.temp }}/report/html
-          PLAYWRIGHT_HTML_OPEN: never
           GLOBAL_TIMEOUT_MS: ${{ matrix.globalTimeoutMs }}
-        run: >-
-          bash ../gate/scripts/ci/step.sh "$RESULTS" e2e
-          npx --no-install playwright test --project="$GATE_PROJECT" --reporter=list,json,html
-          --global-timeout="$GLOBAL_TIMEOUT_MS"
+        run: |
+          export PLAYWRIGHT_JSON_OUTPUT_NAME="$RESULTS/playwright-report.json"
+          export PLAYWRIGHT_HTML_OUTPUT_DIR="$REPORT/html" PLAYWRIGHT_HTML_REPORT="$REPORT/html" PLAYWRIGHT_HTML_OPEN=never
+          bash ../gate/scripts/ci/step.sh "$RESULTS" e2e \
+            npx --no-install playwright test --project="$GATE_PROJECT" --reporter=list,json,html \
+            --global-timeout="$GLOBAL_TIMEOUT_MS"
       - name: Trust check (the repo is unchanged)
         if: always()
         run: |
@@ -273,7 +254,7 @@ jobs:
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: result-${{ matrix.id }}
-          path: ${{ runner.temp }}/results
+          path: results
           retention-days: 30
           if-no-files-found: warn
       - name: Upload the Playwright report and test output
@@ -281,27 +262,38 @@ jobs:
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: report-${{ matrix.id }}
-          path: ${{ runner.temp }}/report
+          path: report
           retention-days: 30
           if-no-files-found: ignore
       - name: Verdict of this job
         if: always()
         run: node gate/scripts/ci/gate-report.mjs verdict "$RESULTS"
 
-  perf:
-    # Report-only: shared runners have noisy frame timing, so perf never fails the gate.
-    if: github.event_name == 'workflow_dispatch'
+  e2e-macos:
+    # Advisory: webkit-iphone on macOS (SF Pro, the WebKit macOS port). Reported under "macOS (advisory)"; its tests
+    # never count in the verdict, so a failure here does not fail the run.
+    if: github.event_name == 'workflow_dispatch' && needs.resolve.outputs.has_macos == 'true'
     needs: resolve
-    runs-on: ubuntu-24.04
-    timeout-minutes: 60
+    name: ${{ matrix.id }}
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.resolve.outputs.matrix_macos) }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: ${{ matrix.jobMinutes }}
     continue-on-error: true
     env:
-      GATE_JOB: perf
-      GATE_KIND: perf
+      GATE_JOB: ${{ matrix.id }}
+      GATE_KIND: e2e
       GATE_SHA: ${{ needs.resolve.outputs.sha }}
+      GATE_PROJECT: ${{ matrix.project }}
+      GATE_OS: ${{ matrix.os }}
+      GATE_RUN: ${{ matrix.run }}
+      GATE_RUNNER: ${{ matrix.runner }}
     steps:
-      - name: Results folder
-        run: echo "RESULTS=$RUNNER_TEMP/results" >> "$GITHUB_ENV"
+      - name: Results folders
+        run: |
+          echo "RESULTS=$GITHUB_WORKSPACE/results" >> "$GITHUB_ENV"
+          echo "REPORT=$GITHUB_WORKSPACE/report" >> "$GITHUB_ENV"
       - name: Check out the commit under test
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -332,23 +324,117 @@ jobs:
         id: pwcache
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
-          path: ~/.cache/ms-playwright
-          key: pw-${{ runner.os }}-${{ runner.arch }}-${{ needs.resolve.outputs.pw }}-chromium
-      - name: Install Chromium (cache miss)
+          path: ~/Library/Caches/ms-playwright
+          key: pw-${{ runner.os }}-${{ runner.arch }}-${{ needs.resolve.outputs.pw }}-${{ matrix.browser }}
+      - name: Install the browser (cache miss)
         id: pwinstall
         if: steps.pwcache.outputs.cache-hit != 'true'
         working-directory: app
-        run: npx --no-install playwright install --with-deps chromium
+        env:
+          BROWSER: ${{ matrix.browser }}
+        run: npx --no-install playwright install "$BROWSER"
       - name: Save the browser cache
         if: steps.pwinstall.outcome == 'success'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
-          path: ~/.cache/ms-playwright
-          key: pw-${{ runner.os }}-${{ runner.arch }}-${{ needs.resolve.outputs.pw }}-chromium
-      - name: Install Chromium's system libraries (cache hit)
-        if: steps.pwcache.outputs.cache-hit == 'true'
+          path: ~/Library/Caches/ms-playwright
+          key: pw-${{ runner.os }}-${{ runner.arch }}-${{ needs.resolve.outputs.pw }}-${{ matrix.browser }}
+      - name: build
+        timeout-minutes: 15
         working-directory: app
-        run: npx --no-install playwright install-deps chromium
+        run: bash ../gate/scripts/ci/step.sh "$RESULTS" build npm run build
+      - name: Privacy guard (dist)
+        run: node gate/scripts/ci/privacy-guard.mjs dist --app app --results "$RESULTS"
+      - name: e2e tests
+        timeout-minutes: ${{ matrix.stepMinutes }}
+        working-directory: app
+        env:
+          GLOBAL_TIMEOUT_MS: ${{ matrix.globalTimeoutMs }}
+        run: |
+          export PLAYWRIGHT_JSON_OUTPUT_NAME="$RESULTS/playwright-report.json"
+          export PLAYWRIGHT_HTML_OUTPUT_DIR="$REPORT/html" PLAYWRIGHT_HTML_REPORT="$REPORT/html" PLAYWRIGHT_HTML_OPEN=never
+          bash ../gate/scripts/ci/step.sh "$RESULTS" e2e \
+            npx --no-install playwright test --project="$GATE_PROJECT" --reporter=list,json,html \
+            --global-timeout="$GLOBAL_TIMEOUT_MS"
+      - name: Trust check (the repo is unchanged)
+        if: always()
+        run: |
+          git -C app status --porcelain > "$RESULTS/repo-changes.txt"
+          if [ -s "$RESULTS/repo-changes.txt" ]; then cat "$RESULTS/repo-changes.txt"; exit 1; fi
+      - name: Collect the test output (screenshots the specs write)
+        if: always()
+        run: |
+          mkdir -p "$REPORT"
+          if [ -d app/test-results ]; then cp -R app/test-results "$REPORT/test-results"; fi
+      - name: Privacy guard (artifacts)
+        if: always()
+        run: node gate/scripts/ci/privacy-guard.mjs artifacts --app app --results "$RESULTS" --include "$REPORT"
+      - name: Summary
+        if: always()
+        run: node gate/scripts/ci/gate-report.mjs job "$RESULTS"
+      - name: Upload the result
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: result-${{ matrix.id }}
+          path: results
+          retention-days: 30
+          if-no-files-found: warn
+      - name: Upload the Playwright report and test output
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: report-${{ matrix.id }}
+          path: report
+          retention-days: 30
+          if-no-files-found: ignore
+      - name: Verdict of this job
+        if: always()
+        run: node gate/scripts/ci/gate-report.mjs verdict "$RESULTS"
+
+  perf:
+    # Report-only: shared runners have noisy frame timing, so perf never fails the gate. Same image as e2e-ubuntu.
+    if: github.event_name == 'workflow_dispatch'
+    needs: resolve
+    runs-on: ubuntu-24.04
+    container:
+      image: mcr.microsoft.com/playwright:v${{ needs.resolve.outputs.pw }}-noble
+      options: --user 1001 --ipc=host
+    timeout-minutes: 60
+    continue-on-error: true
+    env:
+      GATE_JOB: perf
+      GATE_KIND: perf
+      GATE_SHA: ${{ needs.resolve.outputs.sha }}
+      GATE_RUNNER: ubuntu-24.04 (playwright:v${{ needs.resolve.outputs.pw }}-noble)
+    steps:
+      - name: Results folder
+        run: echo "RESULTS=$GITHUB_WORKSPACE/results" >> "$GITHUB_ENV"
+      - name: Check out the commit under test
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.resolve.outputs.sha }}
+          path: app
+          fetch-depth: 1
+          persist-credentials: false
+      - name: Check out the gate's tooling
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: gate
+          sparse-checkout: scripts/ci
+          persist-credentials: false
+      - name: npm cache
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.npm
+          key: npm-container-${{ needs.resolve.outputs.pw }}-${{ hashFiles('app/package-lock.json') }}
+      - name: Trust check (the commit tested)
+        run: node gate/scripts/ci/meta.mjs app "$RESULTS"
+      - name: Privacy guard (checkout)
+        run: node gate/scripts/ci/privacy-guard.mjs checkout --app app --results "$RESULTS"
+      - name: npm ci
+        working-directory: app
+        run: npm ci --no-audit --no-fund
       - name: build
         id: build
         timeout-minutes: 15
@@ -408,12 +494,12 @@ jobs:
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: result-perf
-          path: ${{ runner.temp }}/results
+          path: results
           retention-days: 30
           if-no-files-found: warn
 
   report:
-    needs: [resolve, static-unit, e2e, perf]
+    needs: [resolve, static-unit, e2e-ubuntu, e2e-macos, perf]
     if: ${{ always() && needs.resolve.result == 'success' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 10
@@ -433,23 +519,24 @@ jobs:
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           pattern: result-*
-          path: ${{ runner.temp }}/combined
+          path: combined
       - name: Combined report and verdict
         env:
           GATE_SHA: ${{ needs.resolve.outputs.sha }}
           GATE_EVENT: ${{ github.event_name }}
-          GATE_MATRIX: ${{ needs.resolve.outputs.matrix }}
+          GATE_JOBS: ${{ needs.resolve.outputs.jobs }}
+          GATE_ADVISORY: ${{ needs.resolve.outputs.advisory }}
         run: |
-          mkdir -p "$RUNNER_TEMP/combined"
-          node gate/scripts/ci/gate-report.mjs combine "$RUNNER_TEMP/combined" \
-            --sha "$GATE_SHA" --event "$GATE_EVENT" --matrix "$GATE_MATRIX"
+          mkdir -p combined
+          node gate/scripts/ci/gate-report.mjs combine combined \
+            --sha "$GATE_SHA" --event "$GATE_EVENT" --jobs "$GATE_JOBS" --advisory "$GATE_ADVISORY"
       - name: Upload the combined report
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: gate-report
           path: |
-            ${{ runner.temp }}/combined/summary.md
-            ${{ runner.temp }}/combined/gate.json
+            combined/summary.md
+            combined/gate.json
           retention-days: 30
           if-no-files-found: warn

@@ -11,12 +11,18 @@ export interface MatrixEntry {
   run: number;
   runner: string;
   browser: 'chromium' | 'webkit';
+  advisory: boolean;
   jobMinutes: number;
   stepMinutes: number;
   globalTimeoutMs: number;
 }
 export function buildMatrix(iphoneRunner?: string): { include: MatrixEntry[] };
+export function splitMatrix(matrix: { include: MatrixEntry[] }): {
+  ubuntu: { include: MatrixEntry[] };
+  macos: { include: MatrixEntry[] };
+};
 export function expectedJobs(event: string, matrix: { include: MatrixEntry[] }): string[];
+export function advisoryJobs(event: string, matrix: { include: MatrixEntry[] }): string[];
 
 export function firstLine(text: unknown): string;
 export function fmtSec(seconds: number): string;
@@ -121,10 +127,12 @@ export interface Outcome {
   fail: string[];
   failures: Array<Failure & { group: string; run: number; id: string; tag: string; flake: boolean }>;
   expected: string[];
+  advisory: { jobs: string[]; notes: string[]; failures: Outcome['failures'] };
 }
 export function combine(input: {
   results: JobResult[];
   expected: string[];
+  advisory?: string[];
   sha: string;
   event: string;
   knownFlakes?: KnownFlake[];

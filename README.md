@@ -234,11 +234,14 @@ The end-to-end tests run against the built site and extension: run `npm run buil
 
 The full check of a commit runs on GitHub's standard hosted runners: `.github/workflows/gate.yml`, with its tooling in
 `scripts/ci/`. Start it from the repository's Actions tab ("Gate" › Run workflow) or with
-`gh workflow run gate.yml -f commit=<sha on main>` (`-f iphone_runner=macos|ubuntu|both` picks where `webkit-iphone`
-runs; macOS by default). One run does the following:
+`gh workflow run gate.yml -f commit=<sha on main>` (`-f iphone_runner=ubuntu` leaves out the advisory macOS jobs; the
+default is `both`). One run does the following:
 
 - typecheck, lint, format check, build and the unit tests;
-- the e2e suite twice on `chromium` and twice on `webkit` (ubuntu-24.04), and twice on `webkit-iphone` (macOS);
+- the e2e suite twice each on `chromium`, `webkit` and `webkit-iphone`, on ubuntu-24.04 inside the Playwright image of
+  the commit's Playwright version (`mcr.microsoft.com/playwright:v<version>-noble`, as on Juno);
+- `webkit-iphone` twice more on macOS, **advisory**: shown in its own section of the report and never part of the
+  verdict;
 - the four perf scripts, **report-only**: shared runners have noisy frame timing, so the numbers are shown beside the
   Juno baselines of job 581395 and never pass or fail anything;
 - a combined report with the verdict (PASS, FAIL or INCOMPLETE).

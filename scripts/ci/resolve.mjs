@@ -3,13 +3,14 @@
 // command line, so an input cannot become shell code):
 //   GATE_EVENT      workflow_dispatch or push
 //   GATE_COMMIT     dispatch input: a commit id (7-40 hex digits) or empty for the head of main
-//   GATE_IPHONE     dispatch input: macos, ubuntu or both
+//   GATE_IPHONE     dispatch input: both (ubuntu gating + macOS advisory) or ubuntu
 //   GITHUB_SHA      the pushed commit (push)
-// Writes sha, short, pw, matrix and jobs to $GITHUB_OUTPUT (and prints them).
+// Writes sha, short, pw, matrix_ubuntu, matrix_macos, has_macos, jobs (gating) and advisory to $GITHUB_OUTPUT (and
+// prints them).
 import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import process from 'node:process';
-import { buildMatrix, expectedJobs } from './gate-lib.mjs';
+import { advisoryJobs, buildMatrix, expectedJobs, splitMatrix } from './gate-lib.mjs';
 
 const git = (...args) => {
   const res = spawnSync('git', args, { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 });
@@ -22,7 +23,7 @@ const fail = (message) => {
 
 const event = process.env.GATE_EVENT ?? '';
 const input = (process.env.GATE_COMMIT ?? '').trim();
-const iphone = (process.env.GATE_IPHONE ?? '').trim() || 'macos';
+const iphone = (process.env.GATE_IPHONE ?? '').trim() || 'both';
 
 let sha;
 if (event === 'workflow_dispatch') {
@@ -53,8 +54,11 @@ const outputs = {
   sha,
   short: sha.slice(0, 10),
   pw,
-  matrix: JSON.stringify(matrix),
+  matrix_ubuntu: JSON.stringify(splitMatrix(matrix).ubuntu),
+  matrix_macos: JSON.stringify(splitMatrix(matrix).macos),
+  has_macos: String(event === 'workflow_dispatch' && splitMatrix(matrix).macos.include.length > 0),
   jobs: JSON.stringify(expectedJobs(event, matrix)),
+  advisory: JSON.stringify(advisoryJobs(event, matrix)),
 };
 for (const [k, v] of Object.entries(outputs)) console.log(`${k}=${v}`);
 if (process.env.GITHUB_OUTPUT) {
