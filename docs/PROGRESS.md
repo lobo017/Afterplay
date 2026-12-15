@@ -154,7 +154,7 @@ build `c05c931e365e`. The site's only runtime network request, made only on that
 - **Release check from now on:** `check:hosted` also runs on `afterplay.fun` and `rohan.afterplay.fun`, not only on pages.dev (the zone's Browser Cache TTL had replaced `/sw.js`'s `no-cache`; now "Respect Existing Headers").
 - Full entry (plan, item logs, decisions), gates 10 and 11 and release 8: [audit-round-1](progress/audit-round-1.md).
 
-**The gate moves to GitHub Actions (plan approved 2026-12-14; in progress).** Juno's account ends 2026-12-18. The repo is public, so GitHub's standard hosted runners are free (larger runners are never used). Full plan outside the repo: `~/.claude/plans/pasted-content-id-bfc4-plan-o-typed-seal-of-0069776f-e79c-47fa-89b8-cad27e2ac1bd.md`.
+**The gate moves to GitHub Actions (plan approved 2026-12-14; built and pushed as `27a7834`, `83f8985`; the trial on `75d460e` does not yet reproduce gate 11, so the gate is not trusted yet).** Juno's account ends 2026-12-18. The repo is public, so GitHub's standard hosted runners are free (larger runners are never used). Full plan outside the repo: `~/.claude/plans/pasted-content-id-bfc4-plan-o-typed-seal-of-0069776f-e79c-47fa-89b8-cad27e2ac1bd.md`.
 - **Workflow** `.github/workflows/gate.yml`. A gate is a `workflow_dispatch` run started on the owner's go, with inputs `commit` (default: HEAD of main) and `iphone_runner` (`macos` by default, or `ubuntu` or `both`).
   - Jobs: `resolve` (full SHA, which must be on main; the Playwright version), `static-unit`, e2e (chromium ×2 and webkit ×2 on ubuntu-24.04; webkit-iphone ×2 on macOS), `perf` (report-only, never in the verdict), and `report` (combined summary, trust checks, verdict PASS / FAIL / INCOMPLETE).
   - A push to main runs static + unit only. Docs-only pushes are ignored. That run is not a gate.
@@ -177,6 +177,50 @@ build `c05c931e365e`. The site's only runtime network request, made only on that
   - Shared runners make perf noisy, so perf is report-only.
   - The workflow cannot be run before it is on main.
 - **Trial:** one run on `75d460e` (gate 11's commit). It is trusted when the totals match (chromium 502, webkit 476, webkit-iphone 476 per run; unit 1,550 + 2 skipped) and every failure is explained.
+- **Push check, run 49464685364 on `83f8985` (2026-12-15): passed.** Static checks ok; unit 1,571 passed, 2 skipped (the two personal-data tests). Commit matched, repo unchanged, privacy guard ok (checkout, dist, artifacts), artifacts expire after 30 days.
+- **Trial, run 49465056140 on `75d460e` with `iphone_runner=both` (2026-12-15, 54 min wall clock, 314 runner-minutes of which 74 on macOS): FAIL (new failures); not yet a trusted gate.**
+  - **What matched gate 11:**
+    - Every total: chromium 502, webkit 476, webkit-iphone 476 per run, on ubuntu and on macOS.
+    - Unit 1,550 passed, 2 skipped.
+    - Static checks ok.
+    - Trust (commit `75d460e779` in all 10 jobs, repo unchanged) and the privacy guard in every job.
+    - WebKit installed and ran on `macos-26` (image 20261207, arm64).
+  - **Counts (passed / skipped / failed, test time):**
+
+    | Job | Passed / skipped / failed | Test time |
+    | --- | --- | --- |
+    | chromium run 1 | 494 / 3 / 5 | 25 min |
+    | chromium run 2 | 494 / 3 / 5 | 25 min |
+    | webkit run 1 | 468 / 3 / 5 | 41 min |
+    | webkit run 2 | 468 / 3 / 5 | 34 min |
+    | webkit-iphone ubuntu run 1 | 469 / 2 / 5 | 52 min |
+    | webkit-iphone ubuntu run 2 | 468 / 2 / 6 | 40 min |
+    | webkit-iphone macOS run 1 | 470 / 2 / 4 | 33 min |
+    | webkit-iphone macOS run 2 | 471 / 2 / 3 | 37 min |
+
+  - **Ubuntu, in every run of every project (5 failures, the same numbers on Chromium and WebKit; all passed in all 6 runs of gate 11):**
+    - `phase11-story-open.spec.ts:366` at 375x667 and 390x844: an "open this game" button is 52 px tall, limit 48, so its words wrap to two lines.
+    - `phase11-story.spec.ts:977` at 1280 px: a sentence takes 4 lines, limit 3.
+    - `phone-premove-cancel.spec.ts:169` at 390x844 and 375x667: −0.01 px left beside the chip with 1 queued, limit 8.
+    - All of them measure how text wraps. The app's font is `system-ui, …, Roboto, sans-serif`, which fontconfig resolves from the machine's installed fonts. Juno ran in the pinned Playwright image (`mcr.microsoft.com/playwright:v1.64.1-noble`), with that image's fonts; the ubuntu-24.04 runner has its own, larger font set.
+    - **Likely cause: different fonts, not the app.** This is not proven yet; running the ubuntu jobs inside the same image would test it.
+  - **Ubuntu, once:** `phase6b-play.spec.ts:198` ("board and sound settings apply to every board"), a 60 s test timeout on webkit-iphone run 2. It is not on the known list (that entry is `:68`).
+  - **macOS findings (webkit-iphone; §3: findings until explained).** The two ubuntu font failures above pass on macOS, where `system-ui` is SF Pro, as on an iPhone.
+    - `phase11-story-open.spec.ts:366` at **375x667** in both runs (52 px, limit 48; 390x844 passes). With an iPhone's font, a Story "open this game" button may wrap on a 375 px screen. This is plausibly real on an iPhone SE-size screen; to check on a device or fix.
+    - `phase11-drag-accuracy.spec.ts:166` (a resize or scroll during a drag re-measures the board) in both runs: expected 37, got −692 and 621. macOS only; not explained yet.
+    - `phase8-a11y.spec.ts:92` (keyboard only) in both runs: 4 Tab stops, more than 12 expected. Likely cause: WebKit on macOS by default moves Tab only between form fields, not links and buttons (Safari's "Press Tab to highlight each item" is off). An iPhone has no Tab key unless a keyboard is attached. Likely a platform setting; not yet shown.
+    - `phase11-overlays.spec.ts:397` at 844x390 in run 1 only: the formulas popup's close button moved 1 px while the content scrolled (limit 0.5). Intermittent; not explained yet.
+  - **Perf (report-only; shared runner, 4 vCPU; Juno 581395 for orientation only):**
+
+    | Script | Outcome | This run | Juno 581395 |
+    | --- | --- | --- | --- |
+    | `perf:drag` | ended with exit code 1 (its own budget) | blank page 16.7 ms; start-up 136 ms; analysis drag p99 33.33 ms with 4 dropped frames and 1 long task; main thread 1.5–4.2 ms per frame | p99 16.67, 0 dropped, 0.67–1.46 ms |
+    | `perf:review` | completed | 17.2–18.3 s | 17.0–17.1 |
+    | `perf:tasks` | completed | 0 tasks of 50 ms or more | 0 |
+    | `perf:memory` | completed | 7.9 KB per game, +0.3 MB, listeners +0 | 7.1, +0.37, +0 |
+
+  - **Tooling note:** the first background `gh run watch --exit-status` ended with exit 1 after about 19 min while the run was still going; a status loop (`gh run view --json status` every 2 min) replaced it.
+  - **Open (owner's decision):** run the ubuntu e2e jobs in the pinned Playwright image, as Juno did (job `container:`), then a second trial on `75d460e`. Then the macOS findings above.
 
 ## Open items from earlier phases
 
