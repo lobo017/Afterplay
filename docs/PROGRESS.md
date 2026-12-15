@@ -147,7 +147,7 @@ build `c05c931e365e`. The site's only runtime network request, made only on that
 - [Gate 8 on 480d436, failed](progress/sync-phase-0.md#gate-8-on-480d436-failed-moved-2026-12-13) (2026-12-12): `phase6b-settings.spec.ts:138` in all four chromium and webkit runs.
 - [Gate 9 on 934dbfd](progress/sync-phase-0.md#gate-9-on-934dbfd-moved-2026-12-13) (2026-12-12): passed except the known flake `phase8-insights.spec.ts:375`; merged as `ecd5c27`; Juno ends 2026-12-18.
 
-**Audit 2026-12-13, round 1: phone play fixes (plan approved 2026-12-13; items 1–5 done, committed and pushed; gated, not deployed: gate 11 on `75d460e`, 2026-12-14).** Five problems, each reproduced on a local build of `0b4dd0d` with the sample link at 390x844. Full plan outside the repo: `~/.claude/plans/pasted-content-id-7d5a-plan-o-sorted-frost-of-7d105778-e7c1-4bd7-aab0-fb117b6088a7.md`.
+**Audit 2026-12-13, round 1: phone play fixes (plan approved 2026-12-13; items 1–5 done, committed and pushed; gate 11 on `75d460e`, 2026-12-14; released as release 8, build `d1923457b33f`, 2026-12-15).** Five problems, each reproduced on a local build of `0b4dd0d` with the sample link at 390x844. Full plan outside the repo: `~/.claude/plans/pasted-content-id-7d5a-plan-o-sorted-frost-of-7d105778-e7c1-4bd7-aab0-fb117b6088a7.md`.
 - **Build order and process.** Items in the order 3 → 5 → 4 → 2 → 1. Tests come first. After each item: its checks, the diff, then a stop for the owner's go. Frozen code is not touched: `review-game.ts`, `explain.ts`, `engine-client.ts`, `selectHumanLikeMove`, `hpc/history/`, the preset and the data files.
 - **Item 3, eval pill.** With Live evaluation off (the default), the pill shows "–" (title "Live evaluation is off") in the same 4.9rem slot. Today it shows the bot's own search score (`play-controller.ts:1326-1329`) and the takeback snapshot (`:1393`). The score is still kept internally, for takeback and the draw-offer rule. Files: `play-controller.ts` (`renderEvalBadge()`); new `tests/e2e/play-eval-off.spec.ts`.
   - Edited assertion `phase3.spec.ts:98`: old `toHaveText('+0.00')`, new `toHaveText('–')`. Legacy Bug #6 with Live evaluation on is covered by the new spec, which calls `takeback()` and reads the pill in the same evaluate.
@@ -286,6 +286,18 @@ build `c05c931e365e`. The site's only runtime network request, made only on that
   - **Unit 582677:** 1,550 passed, 2 skipped; typecheck, lint, format check and build ok.
   - **Perf:** not rerun; carried from 581395 (gate 10), since `src/` is unchanged (`git diff 4e21830..75d460e` touches only `tests/e2e/phase11-drag-accuracy.spec.ts`).
   - The round was gated before 2026-12-17, so all five items ship together; the fallback (item 1 waits) is not needed.
+- **Release 8 (2026-12-15): the five round 1 items.** Build `d1923457b33f`, commit `97811ca` (the code of `75d460e`, gate 11, plus this file), with the local presets.
+  - **Preview first:** deployment host `9fb92e07`. Both URLs (`9fb92e07` and the preview alias) served 52 of 52 files identical to `dist/`, and the link files matched production. `check:hosted` passed 30 of 30 on chromium and 31 of 31 on webkit-iphone. The owner checked it on the real iPhone and approved the build.
+  - **Production:** deployed 2026-12-15 03:33 UTC (Mon 14 Dec, 21:33 CST) as deployment host `85219446`, replacing release 7 (build `f5ff30169e76`, commit `0b4dd0d`, deployment host `d79df2ce`). **Rollback:** re-promote `d79df2ce`.
+  - **Verified on four hosts** (`afterplay.fun`, `rohan.afterplay.fun`, `afterplay-c0x.pages.dev`, `85219446.afterplay-c0x.pages.dev`):
+    - 52 of 52 files identical to `dist/` (`_headers` is applied by Pages, not served);
+    - the link files matched: preset (4,566,926 bytes, `1072f607`, `botsRevision` 1), history (14,294,139 bytes, `30fa19bc`), puzzles (167,569 bytes, `c460f940`);
+    - `check:hosted` on chromium passed 30 of 30 on all four, and the second visit made 0 preset requests.
+  - **Custom-domain cache header (fixed in the Cloudflare dashboard, no code change):** the first `check:hosted` on `afterplay.fun` and `rohan.afterplay.fun` passed 29 of 30. "/sw.js is re-checked by browsers" failed with `Cache-Control: max-age=14400`, while pages.dev sent `no-cache` as `dist/_headers` asks.
+    - Cause: the `afterplay.fun` zone's Browser Cache TTL (4 hours) replaced the Cache-Control of `.js` files cached at its edge (`cf-cache-status: REVALIDATED`). `/index.html` and `/manifest.webmanifest` were not affected (`DYNAMIC`, `no-cache`). The bytes served were current.
+    - Whether release 7 had it is unknown: its record names `check:hosted` "on the production host" only.
+    - Fix (owner, 2026-12-15): Browser Cache TTL set to "Respect Existing Headers". After it, on both custom domains: `/sw.js` `no-cache` (`REVALIDATED`); `/index.html` a 308 to `/` with `no-cache` (`DYNAMIC`); `/assets/index-DunuAb69.js` `public, max-age=31536000, immutable` (`HIT`). `check:hosted` passed 30 of 30 on both.
+  - **Release check from now on:** `check:hosted` runs on the custom domains (`afterplay.fun`, `rohan.afterplay.fun`) as well, not only on pages.dev.
 
 ## Open items from earlier phases
 
