@@ -1,0 +1,137 @@
+# A probe (audit round 2, decision D1): one named spec, optionally filtered by --grep, on macOS WebKit, to gather
+# evidence the gate's advisory macOS jobs can't give (they keep no trace). Each run is started on the owner's go. It is
+# not a gate and has no verdict: a probe spec records what it sees (tests/e2e/probe-*.spec.ts run only here, with
+# WC_PROBE=1), and every run keeps a trace. macos-26 only (a standard runner), read-only token, no secrets.
+name: Probe
+
+run-name: Probe ${{ inputs.spec }} (${{ inputs.project }}, x${{ inputs.repeat }})
+
+on:
+  workflow_dispatch:
+    inputs:
+      spec:
+        description: 'One spec file, e.g. tests/e2e/probe-drag-resize.spec.ts'
+        required: true
+        type: string
+      grep:
+        description: 'Optional --grep pattern (a test title filter)'
+        required: false
+        default: ''
+        type: string
+      project:
+        description: 'Playwright project'
+        required: false
+        default: webkit-iphone
+        type: choice
+        options: [webkit-iphone, webkit]
+      repeat:
+        description: 'Runs of each test (--repeat-each, 1-20)'
+        required: false
+        default: '5'
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: probe
+  cancel-in-progress: false
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  probe:
+    runs-on: macos-26
+    timeout-minutes: 30
+    env:
+      RESULTS: ${{ github.workspace }}/results
+      REPORT: ${{ github.workspace }}/report
+    steps:
+      - name: Check the inputs
+        # Inputs reach the shell only through the environment, never pasted into the script
+        env:
+          SPEC: ${{ inputs.spec }}
+          GREP: ${{ inputs.grep }}
+          REPEAT: ${{ inputs.repeat }}
+        run: |
+          [[ "$SPEC" =~ ^tests/e2e/[A-Za-z0-9._-]+\.spec\.ts$ ]] || { echo "spec must be one file under tests/e2e/"; exit 1; }
+          [[ "$REPEAT" =~ ^[0-9]+$ ]] && (( REPEAT >= 1 && REPEAT <= 20 )) || { echo "repeat must be 1-20"; exit 1; }
+          (( ${#GREP} <= 200 )) || { echo "grep is too long"; exit 1; }
+      - name: Check out the head of the branch
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: app
+          fetch-depth: 1
+          persist-credentials: false
+      - name: The spec exists
+        env:
+          SPEC: ${{ inputs.spec }}
+        run: test -f "app/$SPEC" || { echo "no such spec"; exit 1; }
+      - name: Node
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 26
+          cache: npm
+          cache-dependency-path: app/package-lock.json
+      - name: Privacy guard (checkout)
+        run: node app/scripts/ci/privacy-guard.mjs checkout --app app --results "$RESULTS"
+      - name: npm ci
+        working-directory: app
+        run: npm ci --no-audit --no-fund
+      - name: Playwright version
+        id: pw
+        working-directory: app
+        run: echo "version=$(node -p "require('./package-lock.json').packages['node_modules/@playwright/test'].version")" >> "$GITHUB_OUTPUT"
+      - name: Playwright browser cache
+        id: pwcache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/Library/Caches/ms-playwright
+          key: pw-${{ runner.os }}-${{ runner.arch }}-${{ steps.pw.outputs.version }}-webkit
+      - name: Install the browser (cache miss)
+        if: steps.pwcache.outputs.cache-hit != 'true'
+        working-directory: app
+        run: npx --no-install playwright install webkit
+      - name: build
+        timeout-minutes: 15
+        working-directory: app
+        run: npm run build
+      - name: Privacy guard (dist)
+        run: node app/scripts/ci/privacy-guard.mjs dist --app app --results "$RESULTS"
+      - name: Run the spec
+        timeout-minutes: 15
+        working-directory: app
+        env:
+          SPEC: ${{ inputs.spec }}
+          GREP: ${{ inputs.grep }}
+          REPEAT: ${{ inputs.repeat }}
+          PROJECT: ${{ inputs.project }}
+          WC_PROBE: '1'
+        run: |
+          mkdir -p "$RESULTS" "$REPORT"
+          export PLAYWRIGHT_JSON_OUTPUT_NAME="$RESULTS/playwright-report.json"
+          export PLAYWRIGHT_HTML_OUTPUT_DIR="$REPORT/html" PLAYWRIGHT_HTML_REPORT="$REPORT/html" PLAYWRIGHT_HTML_OPEN=never
+          args=("$SPEC" "--project=$PROJECT" "--repeat-each=$REPEAT" --trace=on --reporter=list,json,html)
+          if [ -n "$GREP" ]; then args+=(--grep "$GREP"); fi
+          npx --no-install playwright test "${args[@]}" 2>&1 | tee "$RESULTS/probe-log.txt"
+          exit "${PIPESTATUS[0]}"
+      - name: Collect the test output
+        if: always()
+        run: if [ -d app/test-results ]; then cp -R app/test-results "$REPORT/test-results"; fi
+      - name: Privacy guard (artifacts)
+        id: privacy
+        if: always()
+        run: node app/scripts/ci/privacy-guard.mjs artifacts --app app --results "$RESULTS" --include "$REPORT"
+      - name: Upload the probe's output
+        # Only what the privacy guard passed: a probe's logs and artifacts are public
+        if: ${{ !cancelled() && steps.privacy.outcome == 'success' }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: probe-${{ inputs.project }}
+          path: |
+            results
+            report
+          retention-days: 30
+          if-no-files-found: warn

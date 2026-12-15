@@ -7,6 +7,11 @@ const CHROME_ONLY_SPECS = [/phase5b-extension\.spec/, /phase5b-live-capture\.spe
 /** Specs that check the Android project's own setup (the gate's Roboto font): chromium-android only. */
 const ANDROID_ONLY_SPECS = [/android-fonts\.spec/];
 /**
+ * Probes (tests/e2e/probe-*.spec.ts) record evidence on a platform and assert nothing about the app; they run only in
+ * the probe workflow (.github/workflows/probe.yml sets WC_PROBE=1), never in a gate or a local run.
+ */
+const PROBE_SPECS = process.env.WC_PROBE === '1' ? [] : [/probe-.*\.spec/];
+/**
  * What chromium-android runs: the phone specs (layout, live game, premoves, resign, eval pill), the touch and overlay
  * specs, the shell's routes, the Games list (the phone engine profile also applies to an Android user agent), and the
  * Android specs (android-*, back-gesture).
@@ -66,7 +71,7 @@ export default defineConfig({
   projects: [
     {
       name: 'chromium',
-      testIgnore: ANDROID_ONLY_SPECS,
+      testIgnore: [...ANDROID_ONLY_SPECS, ...PROBE_SPECS],
       use: {
         ...devices['Desktop Chrome'],
         ...(channel ? { channel } : {}),
@@ -77,13 +82,13 @@ export default defineConfig({
     // iPhone user agent, so the app picks its phone engine profile). The capture extension is Chrome-only.
     {
       name: 'webkit',
-      testIgnore: [...CHROME_ONLY_SPECS, ...ANDROID_ONLY_SPECS],
+      testIgnore: [...CHROME_ONLY_SPECS, ...ANDROID_ONLY_SPECS, ...PROBE_SPECS],
       timeout: WEBKIT_TEST_TIMEOUT_MS,
       use: { ...devices['Desktop Safari'], storageState: storage(LANDING_SKIPPED) },
     },
     {
       name: 'webkit-iphone',
-      testIgnore: [...CHROME_ONLY_SPECS, ...ANDROID_ONLY_SPECS],
+      testIgnore: [...CHROME_ONLY_SPECS, ...ANDROID_ONLY_SPECS, ...PROBE_SPECS],
       timeout: WEBKIT_TEST_TIMEOUT_MS,
       use: {
         ...devices['iPhone 13'],
