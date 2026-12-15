@@ -1,11 +1,12 @@
 ---
 name: juno-gate
-description: Run the Juno gate for the current commit - push, submit unit, e2e (Chromium, desktop WebKit, WebKit iPhone, 2 runs each) and perf on the SLURM cluster, verify and report the results, then deploy a preview. Use when asked to "run the Juno gate" or to gate a stage or phase.
+description: Reference only - the Juno gate (SLURM jobs on the university cluster), replaced by github-gate on 2026-12-14; the account ends 2026-12-18. Do not use it to run a gate; use github-gate.
 ---
 
 # Juno gate
 
-> **The Juno account ended on 2026-12-18.** This skill is kept for reference only: no gate can run on Juno any more.
+> **Replaced by `.claude/skills/github-gate/SKILL.md` on 2026-12-14; the Juno account ends on 2026-12-18.** This skill is
+> kept for reference only: no gate runs on Juno any more.
 
 The gate for a commit: unit + three e2e suites × 2 + perf on Juno, then a preview deploy. Details live in
 `hpc/README.md` (job wiring, the `SB` / `JOBS` shorthands, result files) and `AGENTS.md` ("Juno": the safety rules, which

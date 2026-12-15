@@ -230,6 +230,25 @@ at ~56 Hz), so `perf:drag` first times a blank page and stops with exit code 4 i
 The end-to-end tests run against the built site and extension: run `npm run build` first
 (the extension spec rebuilds `dist-ext/` itself).
 
+### The gate (GitHub Actions)
+
+The full check of a commit runs on GitHub's standard hosted runners: `.github/workflows/gate.yml`, with its tooling in
+`scripts/ci/`. Start it from the repository's Actions tab ("Gate" › Run workflow) or with
+`gh workflow run gate.yml -f commit=<sha on main>` (`-f iphone_runner=macos|ubuntu|both` picks where `webkit-iphone`
+runs; macOS by default). One run does the following:
+
+- typecheck, lint, format check, build and the unit tests;
+- the e2e suite twice on `chromium` and twice on `webkit` (ubuntu-24.04), and twice on `webkit-iphone` (macOS);
+- the four perf scripts, **report-only**: shared runners have noisy frame timing, so the numbers are shown beside the
+  Juno baselines of job 581395 and never pass or fail anything;
+- a combined report with the verdict (PASS, FAIL or INCOMPLETE).
+
+Each job records the commit it tested, fails if it changed the checkout, and runs a privacy guard. The gate needs
+nothing from `gift.local/`. The run summary shows every job's counts and each failure as `spec.ts:line`. The artifacts
+(kept for 30 days) hold each job's results, the Playwright HTML report and the combined `gate-report`. A push to main
+runs only the static checks and unit tests (pushes that touch only docs are skipped); that run is not a gate. The
+earlier Juno setup is kept in `hpc/` for reference.
+
 ## Games list and the capture extension
 
 The **📚 Games** tab is the library: every game you play here (a finished game against the bot

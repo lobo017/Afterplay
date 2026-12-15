@@ -25,7 +25,7 @@ log to `docs/progress/phase-N.md` and keep only a summary here.
 | 8 | Library, insights, settings, offline | Done | Own service worker (precache + COOP/COEP, update banner) and an offline e2e gate; played games kept, colour/opening/date/accuracy filters, delete, worker bulk import; Insights tab; live-region announcements and keyboard play on every board; Settings for usernames, analysis lines, review depth | [phase-8](progress/phase-8.md) |
 | 9 | Performance pass & final audit | Done (closing gate on Juno, 2026-11-10) | Every budget measured (frame time, input latency, idle, startup, 50-game memory, review speed) and a 16-flow long-task audit; start-up split into tasks, lazy Review screen, Play bot-move task 16–27 → 7–9 ms; hints reach the review; full spec audit (all Done except two Partial and the optional Phase 10); Prettier enforced; measuring scripts guard against a locked screen; closing gate on Juno (unit 592, e2e 4 × 159, perf), results saved before they are shown, review tests hardened | [phase-9](progress/phase-9.md) |
 | 11 | Hosting, iPhone, presets | In progress (stages 1–4, 6 and the Afterplay rename done; the first-run link fix and the empty default account passed their Juno gate on `5f3274e`, 2026-11-13) | Cloudflare Pages (classic) with `_headers`, preview-first deploy scripts, automatic updates; WebKit e2e projects, phone engine profile, persistent storage, Add to Home Screen guide; preset files and first-run links, profile, green board, Classic pieces | [phase-11](progress/phase-11.md) |
-| HPC | Automated checks on Juno | Done (2026-11-10) | `hpc/`: Apptainer + pinned Playwright image, jobs wc-unit / e2e / e2e-repeat / perf / calibrate / puzzles / summarize, per-job build, port and scratch folder, safe-delete helper, reports; `wc-calibrate` and `wc-puzzles` not yet run | [phase-9](progress/phase-9.md) |
+| HPC | Automated checks on Juno | Done (2026-11-10); replaced by the GitHub gate (2026-12-14) | `hpc/`: Apptainer + pinned Playwright image, jobs wc-unit / e2e / e2e-repeat / perf / calibrate / puzzles / summarize, per-job build, port and scratch folder, safe-delete helper, reports; `wc-calibrate` and `wc-puzzles` not yet run | [phase-9](progress/phase-9.md) |
 
 ## Current phase and next step
 
@@ -35,6 +35,8 @@ log to `docs/progress/phase-N.md` and keep only a summary here.
 under it** (regression baselines for a headless Linux node, not a user's screen). Phase 10 (native engine mode) is optional and not started.
 
 ### Automated checks on Juno (2026-11-09 → 10)
+
+**Replaced on 2026-12-14 by the GitHub gate** (`.github/workflows/gate.yml`, see the entry under the current phase); the Juno account ends 2026-12-18 and `hpc/` is kept for reference.
 
 Unit, e2e and perf runs and batch studies run on the university's SLURM cluster (Juno), in the pinned Playwright container: `hpc/` (see
 [hpc/README.md](../hpc/README.md)), rules in AGENTS.md, the full log (plan, setup attempts, every gate attempt with job IDs) in
@@ -152,6 +154,30 @@ build `c05c931e365e`. The site's only runtime network request, made only on that
 - **Release check from now on:** `check:hosted` also runs on `afterplay.fun` and `rohan.afterplay.fun`, not only on pages.dev (the zone's Browser Cache TTL had replaced `/sw.js`'s `no-cache`; now "Respect Existing Headers").
 - Full entry (plan, item logs, decisions), gates 10 and 11 and release 8: [audit-round-1](progress/audit-round-1.md).
 
+**The gate moves to GitHub Actions (plan approved 2026-12-14; in progress).** Juno's account ends 2026-12-18. The repo is public, so GitHub's standard hosted runners are free (larger runners are never used). Full plan outside the repo: `~/.claude/plans/pasted-content-id-bfc4-plan-o-typed-seal-of-0069776f-e79c-47fa-89b8-cad27e2ac1bd.md`.
+- **Workflow** `.github/workflows/gate.yml`. A gate is a `workflow_dispatch` run started on the owner's go, with inputs `commit` (default: HEAD of main) and `iphone_runner` (`macos` by default, or `ubuntu` or `both`).
+  - Jobs: `resolve` (full SHA, which must be on main; the Playwright version), `static-unit`, e2e (chromium ×2 and webkit ×2 on ubuntu-24.04; webkit-iphone ×2 on macOS), `perf` (report-only, never in the verdict), and `report` (combined summary, trust checks, verdict PASS / FAIL / INCOMPLETE).
+  - A push to main runs static + unit only. Docs-only pushes are ignored. That run is not a gate.
+  - The tested commit is checked out in `app/`; the gate's own tooling (`scripts/ci/`) comes from the workflow's ref, in `gate/`. Older commits (the trial on `75d460e`) are therefore tested unchanged, and `playwright.config.ts` is not edited: reporters are set on the command line.
+  - Trust checks replace `meta.json` and `repo-changes.txt`: each job records the commit it tested and fails if `git status --porcelain` is not empty at the end.
+- **Privacy:** read-only permissions, no secrets, and no `pull_request` triggers. `scripts/ci/privacy-guard.mjs` fails a job if a `gift.local` path, a restore file or a personal start link is present (checkout, `dist/`, artifacts). Artifacts are kept for 30 days.
+- **Decisions (owner, 2026-12-14):**
+  - Runner labels: `ubuntu-24.04` (noble, as Juno's image) and a pinned macOS image. Node 26 (Juno's container had v26.13.0).
+  - A new report script, `scripts/ci/gate-report.mjs`, ports the parsers of `hpc/summarize.mjs`; `hpc/` is unchanged and kept for reference.
+  - The trial runs with `iphone_runner=both`.
+  - Known flakes: a known flake that fails in one run and passes in the other run of its project leaves the job red, and the verdict reads "only known flakes; owner's call". `retries` stays 0.
+  - `perf:drag` runs as on Juno: a frame-floor abort is reported, not hidden.
+  - AGENTS.md keeps the Juno rules word for word until the account is gone.
+- **Deviation from the spec:** SPEC Phase 11's "the WebKit e2e suite passes on Juno" is met by the GitHub gate from now on (Juno ends 2026-12-18).
+- **Files:**
+  - New: `.github/workflows/gate.yml`; `scripts/ci/` (`step.sh`, `privacy-guard.mjs`, `gate-report.mjs`, `known-flakes.json`, `juno-perf-baseline.json`); `tests/unit/ci-gate.test.ts`; `.claude/skills/github-gate/SKILL.md`.
+  - Changed: `AGENTS.md`, `.claude/skills/juno-gate/SKILL.md` (reference only), `README.md`, this file.
+- **Risks:**
+  - macOS WebKit differs from Linux WebKit (fonts, scrollbars, speed). A failure seen only on macOS counts as a finding until it is explained.
+  - Shared runners make perf noisy, so perf is report-only.
+  - The workflow cannot be run before it is on main.
+- **Trial:** one run on `75d460e` (gate 11's commit). It is trusted when the totals match (chromium 502, webkit 476, webkit-iphone 476 per run; unit 1,550 + 2 skipped) and every failure is explained.
+
 ## Open items from earlier phases
 
 - **Library re-read: 3 full reads per library change, 8 call sites.** `library.list()` / `storage.listGames()` read all games for: the games list `refresh` (always subscribed, 50 ms debounce), Today `syncPersonal`, Today `countUnanalyzed`, the Insights view (`insights-view.ts`), Story (`story/view.ts`), the guess-the-move games list (`app.ts`), the history-puzzle file loader, and `exportBackupJson`. One change makes three of them at about 60 to 75 ms each at 1x (160 to 230 ms at 2x). Plan: coalesce them (one read per change shared by the screens that need it), then read in yielding batches, before sync phase 1 (which raises changes in bursts). **Step 1 done (gate 9, `934dbfd`):** the three change-driven reads share one read (`listShared()`); the yielding-batch read is still to do, since one read is still one task of about 40 to 80 ms at 1x.
@@ -169,7 +195,7 @@ build `c05c931e365e`. The site's only runtime network request, made only on that
 
 ## Known issues
 
-Known flaky e2e tests (a gate counts one of these as a flake when it passes on a rerun; any other failure stops the gate). There was no single list in the repo before release 5; this one gathers the ones named in the gate entries above and in the gate instructions.
+Known flaky e2e tests (a gate counts one of these as a flake when it passes in the other run of its project in the same gate; any other failure stops the gate). The list the GitHub gate's report uses is `scripts/ci/known-flakes.json`; keep both in step. There was no single list in the repo before release 5; this one gathers the ones named in the gate entries above and in the gate instructions.
 - `phase8-insights.spec.ts:375` (desktop webkit and webkit-iphone); also 1 of 6 e2e runs in gate 3 and in gate 4 (webkit, the same `games-tab-library` `aria-selected` message); on webkit-iphone in December 2026, 1 of 32 runs on main and 5 of 34 on the re-read fix (see gate 9).
 - `phase5-review.spec.ts:813` and `phase6b-play.spec.ts:68` (slow on webkit-iphone).
 - `phase5-review.spec.ts:790` (desktop webkit): a one-off timeout (150 s) in gate 10 (job 581392, `4e21830`); passed in the other 5 runs of that gate, 3 of 3 alone on the laptop (45.8–48.5 s), and in both webkit runs of gate 11.
