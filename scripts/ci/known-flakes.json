@@ -1,0 +1,60 @@
+{
+  "about": "Known flaky e2e tests, from docs/PROGRESS.md (Known issues). A failure here counts as a known flake only if the same test passed in the other run of its project in the same gate; the job stays red and the verdict is 'only known flakes; owner's call'. A test matches by file and project, and by line or title fragment (lines move as specs change).",
+  "flakes": [
+    {
+      "file": "phase8-insights.spec.ts",
+      "line": 375,
+      "titleIncludes": "wide: the header, the old cards, the numbers the test computes",
+      "projects": ["webkit", "webkit-iphone"],
+      "note": "the games-tab-library aria-selected message; gate 11 had it in 1 of 2 webkit-iphone runs"
+    },
+    {
+      "file": "phase5-review.spec.ts",
+      "line": 813,
+      "projects": ["webkit-iphone"],
+      "note": "slow on webkit-iphone (November 2026); the spec has moved since and no test starts at line 813 on 75d460e, so this entry matches nothing there"
+    },
+    {
+      "file": "phase5-review.spec.ts",
+      "line": 790,
+      "titleIncludes": "White: switching shows the opponent side without re-running the engine",
+      "projects": ["webkit"],
+      "note": "a one-off 150 s timeout in gate 10 (job 581392); passed in both webkit runs of gate 11"
+    },
+    {
+      "file": "phase6b-play.spec.ts",
+      "line": 68,
+      "titleIncludes": "a game in progress never ends from a change; Play asks first",
+      "projects": ["webkit-iphone"],
+      "note": "slow on webkit-iphone"
+    },
+    {
+      "file": "phase6.spec.ts",
+      "line": 198,
+      "titleIncludes": "puzzles from my mistakes: a captured game reviewed on Quick",
+      "projects": ["chromium", "webkit", "webkit-iphone"],
+      "note": "listed in Known issues without a project"
+    },
+    {
+      "file": "phase8-a11y.spec.ts",
+      "line": 125,
+      "titleIncludes": "classifications are icons with names, never colour alone",
+      "projects": ["chromium", "webkit", "webkit-iphone"],
+      "note": "listed in Known issues without a project"
+    },
+    {
+      "file": "phase11-history-puzzles.spec.ts",
+      "line": 194,
+      "titleIncludes": "Train shows the released count",
+      "projects": ["webkit-iphone"],
+      "note": "1 failure in gate 1 (429fd66), none since; 10 of 10 on a rerun"
+    },
+    {
+      "file": "phase3-premoves.spec.ts",
+      "line": 337,
+      "titleIncludes": "an illegal premove cancels itself and every premove queued after it",
+      "projects": ["webkit-iphone"],
+      "note": "seen on the laptop only (slow rAF in headless WebKit on Windows), never on Juno"
+    }
+  ]
+}

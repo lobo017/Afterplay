@@ -1,0 +1,455 @@
+# The gate (AGENTS.md, "The gate"; .claude/skills/github-gate/SKILL.md). It replaces the Juno gate (hpc/, kept for
+# reference). A gate is a manual run (workflow_dispatch) started on the owner's go: static checks and unit tests, e2e
+# chromium x2 and webkit x2 on ubuntu, webkit-iphone x2 on macOS (or ubuntu, or both), perf (report-only), and a
+# combined report with the verdict. A push to main runs static checks and unit tests only; that is not a gate.
+#
+# The tested commit is checked out in app/ and run unchanged; the gate's own tooling (scripts/ci/) comes from the
+# workflow's ref, checked out in gate/. Standard GitHub-hosted runners only, read-only token, no secrets.
+name: Gate
+
+run-name: >-
+  ${{ github.event_name == 'workflow_dispatch'
+  && format('Gate {0} ({1})', inputs.commit || 'main', inputs.iphone_runner)
+  || format('Push check {0}', github.sha) }}
+
+on:
+  workflow_dispatch:
+    inputs:
+      commit:
+        description: 'Commit to test (7-40 hex digits, on main); empty = the head of main'
+        required: false
+        default: ''
+        type: string
+      iphone_runner:
+        description: 'Where webkit-iphone runs'
+        required: false
+        default: macos
+        type: choice
+        options: [macos, ubuntu, both]
+  push:
+    branches: [main]
+    paths-ignore: ['docs/**', '**/*.md']
+
+permissions:
+  contents: read
+
+concurrency:
+  group: gate-${{ inputs.commit || github.sha }}
+  cancel-in-progress: false
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  resolve:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      sha: ${{ steps.resolve.outputs.sha }}
+      short: ${{ steps.resolve.outputs.short }}
+      pw: ${{ steps.resolve.outputs.pw }}
+      matrix: ${{ steps.resolve.outputs.matrix }}
+      jobs: ${{ steps.resolve.outputs.jobs }}
+    steps:
+      - name: Check out the repo (full history, to find the commit)
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: gate
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Resolve the commit, its Playwright version and the e2e matrix
+        id: resolve
+        working-directory: gate
+        env:
+          GATE_EVENT: ${{ github.event_name }}
+          GATE_COMMIT: ${{ inputs.commit }}
+          GATE_IPHONE: ${{ inputs.iphone_runner }}
+        run: node scripts/ci/resolve.mjs
+
+  static-unit:
+    needs: resolve
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      GATE_JOB: static-unit
+      GATE_KIND: static-unit
+      GATE_SHA: ${{ needs.resolve.outputs.sha }}
+    steps:
+      - name: Results folder
+        run: echo "RESULTS=$RUNNER_TEMP/results" >> "$GITHUB_ENV"
+      - name: Check out the commit under test
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.resolve.outputs.sha }}
+          path: app
+          fetch-depth: 1
+          persist-credentials: false
+      - name: Check out the gate's tooling
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: gate
+          sparse-checkout: scripts/ci
+          persist-credentials: false
+      - name: Node
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 26
+          cache: npm
+          cache-dependency-path: app/package-lock.json
+      - name: Trust check (the commit tested)
+        run: node gate/scripts/ci/meta.mjs app "$RESULTS"
+      - name: Privacy guard (checkout)
+        run: node gate/scripts/ci/privacy-guard.mjs checkout --app app --results "$RESULTS"
+      - name: npm ci
+        id: npmci
+        working-directory: app
+        run: npm ci --no-audit --no-fund
+      - name: typecheck
+        if: ${{ !cancelled() && steps.npmci.outcome == 'success' }}
+        timeout-minutes: 5
+        working-directory: app
+        run: bash ../gate/scripts/ci/step.sh "$RESULTS" typecheck npm run typecheck
+      - name: lint
+        if: ${{ !cancelled() && steps.npmci.outcome == 'success' }}
+        timeout-minutes: 5
+        working-directory: app
+        run: bash ../gate/scripts/ci/step.sh "$RESULTS" lint npm run lint
+      - name: format check
+        if: ${{ !cancelled() && steps.npmci.outcome == 'success' }}
+        timeout-minutes: 3
+        working-directory: app
+        run: bash ../gate/scripts/ci/step.sh "$RESULTS" format npm run format:check
+      - name: build
+        id: build
+        if: ${{ !cancelled() && steps.npmci.outcome == 'success' }}
+        timeout-minutes: 8
+        working-directory: app
+        run: bash ../gate/scripts/ci/step.sh "$RESULTS" build npm run build
+      - name: Privacy guard (dist)
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        run: node gate/scripts/ci/privacy-guard.mjs dist --app app --results "$RESULTS"
+      - name: unit tests
+        if: ${{ !cancelled() && steps.npmci.outcome == 'success' }}
+        timeout-minutes: 25
+        working-directory: app
+        run: >-
+          bash ../gate/scripts/ci/step.sh "$RESULTS" unit
+          npm test -- --reporter=default --reporter=json --outputFile.json="$RESULTS/vitest-report.json"
+      - name: Trust check (the repo is unchanged)
+        if: always()
+        run: |
+          git -C app status --porcelain > "$RESULTS/repo-changes.txt"
+          if [ -s "$RESULTS/repo-changes.txt" ]; then cat "$RESULTS/repo-changes.txt"; exit 1; fi
+      - name: Privacy guard (artifacts)
+        if: always()
+        run: node gate/scripts/ci/privacy-guard.mjs artifacts --app app --results "$RESULTS"
+      - name: Summary
+        if: always()
+        run: node gate/scripts/ci/gate-report.mjs job "$RESULTS"
+      - name: Upload the result
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: result-static-unit
+          path: ${{ runner.temp }}/results
+          retention-days: 30
+          if-no-files-found: warn
+      - name: Verdict of this job
+        if: always()
+        run: node gate/scripts/ci/gate-report.mjs verdict "$RESULTS"
+
+  e2e:
+    if: github.event_name == 'workflow_dispatch'
+    needs: resolve
+    name: ${{ matrix.id }}
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.resolve.outputs.matrix) }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: ${{ matrix.jobMinutes }}
+    env:
+      GATE_JOB: ${{ matrix.id }}
+      GATE_KIND: e2e
+      GATE_SHA: ${{ needs.resolve.outputs.sha }}
+      GATE_PROJECT: ${{ matrix.project }}
+      GATE_OS: ${{ matrix.os }}
+      GATE_RUN: ${{ matrix.run }}
+      GATE_RUNNER: ${{ matrix.runner }}
+    steps:
+      - name: Results folder
+        run: |
+          echo "RESULTS=$RUNNER_TEMP/results" >> "$GITHUB_ENV"
+          echo "REPORT=$RUNNER_TEMP/report" >> "$GITHUB_ENV"
+      - name: Check out the commit under test
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.resolve.outputs.sha }}
+          path: app
+          fetch-depth: 1
+          persist-credentials: false
+      - name: Check out the gate's tooling
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: gate
+          sparse-checkout: scripts/ci
+          persist-credentials: false
+      - name: Node
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 26
+          cache: npm
+          cache-dependency-path: app/package-lock.json
+      - name: Trust check (the commit tested)
+        run: node gate/scripts/ci/meta.mjs app "$RESULTS"
+      - name: Privacy guard (checkout)
+        run: node gate/scripts/ci/privacy-guard.mjs checkout --app app --results "$RESULTS"
+      - name: npm ci
+        working-directory: app
+        run: npm ci --no-audit --no-fund
+      - name: Playwright browser cache
+        id: pwcache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.os == 'macOS' && '~/Library/Caches/ms-playwright' || '~/.cache/ms-playwright' }}
+          key: pw-${{ runner.os }}-${{ runner.arch }}-${{ needs.resolve.outputs.pw }}-${{ matrix.browser }}
+      - name: Install the browser (cache miss)
+        id: pwinstall
+        if: steps.pwcache.outputs.cache-hit != 'true'
+        working-directory: app
+        env:
+          BROWSER: ${{ matrix.browser }}
+        run: npx --no-install playwright install --with-deps "$BROWSER"
+      - name: Save the browser cache
+        if: steps.pwinstall.outcome == 'success'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.os == 'macOS' && '~/Library/Caches/ms-playwright' || '~/.cache/ms-playwright' }}
+          key: pw-${{ runner.os }}-${{ runner.arch }}-${{ needs.resolve.outputs.pw }}-${{ matrix.browser }}
+      - name: Install the browser's system libraries (cache hit, Linux)
+        if: steps.pwcache.outputs.cache-hit == 'true' && runner.os == 'Linux'
+        working-directory: app
+        env:
+          BROWSER: ${{ matrix.browser }}
+        run: npx --no-install playwright install-deps "$BROWSER"
+      - name: build
+        id: build
+        timeout-minutes: 15
+        working-directory: app
+        run: bash ../gate/scripts/ci/step.sh "$RESULTS" build npm run build
+      - name: Privacy guard (dist)
+        run: node gate/scripts/ci/privacy-guard.mjs dist --app app --results "$RESULTS"
+      - name: e2e tests
+        timeout-minutes: ${{ matrix.stepMinutes }}
+        working-directory: app
+        env:
+          PLAYWRIGHT_JSON_OUTPUT_NAME: ${{ runner.temp }}/results/playwright-report.json
+          PLAYWRIGHT_HTML_OUTPUT_DIR: ${{ runner.temp }}/report/html
+          PLAYWRIGHT_HTML_REPORT: ${{ runner.temp }}/report/html
+          PLAYWRIGHT_HTML_OPEN: never
+          GLOBAL_TIMEOUT_MS: ${{ matrix.globalTimeoutMs }}
+        run: >-
+          bash ../gate/scripts/ci/step.sh "$RESULTS" e2e
+          npx --no-install playwright test --project="$GATE_PROJECT" --reporter=list,json,html
+          --global-timeout="$GLOBAL_TIMEOUT_MS"
+      - name: Trust check (the repo is unchanged)
+        if: always()
+        run: |
+          git -C app status --porcelain > "$RESULTS/repo-changes.txt"
+          if [ -s "$RESULTS/repo-changes.txt" ]; then cat "$RESULTS/repo-changes.txt"; exit 1; fi
+      - name: Collect the test output (screenshots the specs write)
+        if: always()
+        run: |
+          mkdir -p "$REPORT"
+          if [ -d app/test-results ]; then cp -R app/test-results "$REPORT/test-results"; fi
+      - name: Privacy guard (artifacts)
+        if: always()
+        run: node gate/scripts/ci/privacy-guard.mjs artifacts --app app --results "$RESULTS" --include "$REPORT"
+      - name: Summary
+        if: always()
+        run: node gate/scripts/ci/gate-report.mjs job "$RESULTS"
+      - name: Upload the result
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: result-${{ matrix.id }}
+          path: ${{ runner.temp }}/results
+          retention-days: 30
+          if-no-files-found: warn
+      - name: Upload the Playwright report and test output
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: report-${{ matrix.id }}
+          path: ${{ runner.temp }}/report
+          retention-days: 30
+          if-no-files-found: ignore
+      - name: Verdict of this job
+        if: always()
+        run: node gate/scripts/ci/gate-report.mjs verdict "$RESULTS"
+
+  perf:
+    # Report-only: shared runners have noisy frame timing, so perf never fails the gate.
+    if: github.event_name == 'workflow_dispatch'
+    needs: resolve
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    continue-on-error: true
+    env:
+      GATE_JOB: perf
+      GATE_KIND: perf
+      GATE_SHA: ${{ needs.resolve.outputs.sha }}
+    steps:
+      - name: Results folder
+        run: echo "RESULTS=$RUNNER_TEMP/results" >> "$GITHUB_ENV"
+      - name: Check out the commit under test
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.resolve.outputs.sha }}
+          path: app
+          fetch-depth: 1
+          persist-credentials: false
+      - name: Check out the gate's tooling
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: gate
+          sparse-checkout: scripts/ci
+          persist-credentials: false
+      - name: Node
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 26
+          cache: npm
+          cache-dependency-path: app/package-lock.json
+      - name: Trust check (the commit tested)
+        run: node gate/scripts/ci/meta.mjs app "$RESULTS"
+      - name: Privacy guard (checkout)
+        run: node gate/scripts/ci/privacy-guard.mjs checkout --app app --results "$RESULTS"
+      - name: npm ci
+        working-directory: app
+        run: npm ci --no-audit --no-fund
+      - name: Playwright browser cache
+        id: pwcache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/ms-playwright
+          key: pw-${{ runner.os }}-${{ runner.arch }}-${{ needs.resolve.outputs.pw }}-chromium
+      - name: Install Chromium (cache miss)
+        id: pwinstall
+        if: steps.pwcache.outputs.cache-hit != 'true'
+        working-directory: app
+        run: npx --no-install playwright install --with-deps chromium
+      - name: Save the browser cache
+        if: steps.pwinstall.outcome == 'success'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/ms-playwright
+          key: pw-${{ runner.os }}-${{ runner.arch }}-${{ needs.resolve.outputs.pw }}-chromium
+      - name: Install Chromium's system libraries (cache hit)
+        if: steps.pwcache.outputs.cache-hit == 'true'
+        working-directory: app
+        run: npx --no-install playwright install-deps chromium
+      - name: build
+        id: build
+        timeout-minutes: 15
+        working-directory: app
+        run: bash ../gate/scripts/ci/step.sh "$RESULTS" build npm run build
+      - name: Privacy guard (dist)
+        run: node gate/scripts/ci/privacy-guard.mjs dist --app app --results "$RESULTS"
+      # Juno's step limits; each script's own run limit (PERF_MAX_RUN_MS) is 2 minutes below its step's
+      - name: perf:drag
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        continue-on-error: true
+        timeout-minutes: 15
+        working-directory: app
+        env:
+          PERF_MAX_RUN_MS: 780000
+        run: bash ../gate/scripts/ci/step.sh "$RESULTS" perf-drag npm run perf:drag
+      - name: perf:review
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        continue-on-error: true
+        timeout-minutes: 22
+        working-directory: app
+        env:
+          PERF_MAX_RUN_MS: 1200000
+        run: bash ../gate/scripts/ci/step.sh "$RESULTS" perf-review npm run perf:review
+      - name: perf:tasks
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        continue-on-error: true
+        timeout-minutes: 12
+        working-directory: app
+        env:
+          PERF_MAX_RUN_MS: 600000
+        run: bash ../gate/scripts/ci/step.sh "$RESULTS" perf-tasks npm run perf:tasks
+      - name: perf:memory
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        continue-on-error: true
+        timeout-minutes: 12
+        working-directory: app
+        env:
+          PERF_MAX_RUN_MS: 600000
+        run: bash ../gate/scripts/ci/step.sh "$RESULTS" perf-memory npm run perf:memory
+      - name: Trust check (the repo is unchanged)
+        if: always()
+        run: |
+          git -C app status --porcelain > "$RESULTS/repo-changes.txt"
+          if [ -s "$RESULTS/repo-changes.txt" ]; then cat "$RESULTS/repo-changes.txt"; exit 1; fi
+      - name: Collect the perf scripts' own logs
+        if: always()
+        run: if [ -d app/test-results/perf-logs ]; then cp -R app/test-results/perf-logs "$RESULTS/perf-logs"; fi
+      - name: Privacy guard (artifacts)
+        if: always()
+        run: node gate/scripts/ci/privacy-guard.mjs artifacts --app app --results "$RESULTS"
+      - name: Summary
+        if: always()
+        run: node gate/scripts/ci/gate-report.mjs job "$RESULTS"
+      - name: Upload the result
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: result-perf
+          path: ${{ runner.temp }}/results
+          retention-days: 30
+          if-no-files-found: warn
+
+  report:
+    needs: [resolve, static-unit, e2e, perf]
+    if: ${{ always() && needs.resolve.result == 'success' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: Check out the gate's tooling
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: gate
+          sparse-checkout: scripts/ci
+          persist-credentials: false
+      - name: Node
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 26
+      - name: Download every job's result
+        continue-on-error: true
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: result-*
+          path: ${{ runner.temp }}/combined
+      - name: Combined report and verdict
+        env:
+          GATE_SHA: ${{ needs.resolve.outputs.sha }}
+          GATE_EVENT: ${{ github.event_name }}
+          GATE_MATRIX: ${{ needs.resolve.outputs.matrix }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/combined"
+          node gate/scripts/ci/gate-report.mjs combine "$RUNNER_TEMP/combined" \
+            --sha "$GATE_SHA" --event "$GATE_EVENT" --matrix "$GATE_MATRIX"
+      - name: Upload the combined report
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: gate-report
+          path: |
+            ${{ runner.temp }}/combined/summary.md
+            ${{ runner.temp }}/combined/gate.json
+          retention-days: 30
+          if-no-files-found: warn

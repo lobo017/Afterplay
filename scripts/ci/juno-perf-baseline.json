@@ -1,0 +1,181 @@
+{
+  "source": "Juno job 581395, commit 4e218304ce, 2026-12-14",
+  "machine": "exclusive 64-CPU node, headless Chromium, no display (software 60 Hz timer)",
+  "metrics": [
+    {
+      "key": "drag.floor",
+      "label": "drag: blank page p50 / p95 ms",
+      "value": "16.7 / 16.7"
+    },
+    {
+      "key": "drag.startup",
+      "label": "drag: start-up ms",
+      "value": 240.84
+    },
+    {
+      "key": "drag.idle",
+      "label": "drag: idle rAF in 500 ms",
+      "value": 0
+    },
+    {
+      "key": "drag.scenario1_playDragInfinite.frames",
+      "label": "drag scenario1_playDragInfinite: p95 / p99 ms",
+      "value": "16.67 / 16.67"
+    },
+    {
+      "key": "drag.scenario1_playDragInfinite.dropped",
+      "label": "drag scenario1_playDragInfinite: dropped frames · long tasks",
+      "value": "0 · 0"
+    },
+    {
+      "key": "drag.scenario1_playDragInfinite.main",
+      "label": "drag scenario1_playDragInfinite: main thread ms per frame",
+      "value": 1.19
+    },
+    {
+      "key": "drag.scenario1_playDragInfinite.input",
+      "label": "drag scenario1_playDragInfinite: input ms",
+      "value": 0.355
+    },
+    {
+      "key": "drag.scenario1_premoveExecution.frames",
+      "label": "drag scenario1_premoveExecution: p95 / p99 ms",
+      "value": "16.67 / 16.67"
+    },
+    {
+      "key": "drag.scenario1_premoveExecution.dropped",
+      "label": "drag scenario1_premoveExecution: dropped frames · long tasks",
+      "value": "0 · 0"
+    },
+    {
+      "key": "drag.scenario1_premoveExecution.main",
+      "label": "drag scenario1_premoveExecution: main thread ms per frame",
+      "value": 1.33
+    },
+    {
+      "key": "drag.scenario2_analysisDragMultiPv5Ghosts.frames",
+      "label": "drag scenario2_analysisDragMultiPv5Ghosts: p95 / p99 ms",
+      "value": "16.67 / 16.67"
+    },
+    {
+      "key": "drag.scenario2_analysisDragMultiPv5Ghosts.dropped",
+      "label": "drag scenario2_analysisDragMultiPv5Ghosts: dropped frames · long tasks",
+      "value": "0 · 0"
+    },
+    {
+      "key": "drag.scenario2_analysisDragMultiPv5Ghosts.main",
+      "label": "drag scenario2_analysisDragMultiPv5Ghosts: main thread ms per frame",
+      "value": 1.42
+    },
+    {
+      "key": "drag.scenario2_analysisDragMultiPv5Ghosts.input",
+      "label": "drag scenario2_analysisDragMultiPv5Ghosts: input ms",
+      "value": 0.49
+    },
+    {
+      "key": "drag.scenario2_navigationSweep.frames",
+      "label": "drag scenario2_navigationSweep: p95 / p99 ms",
+      "value": "16.67 / 16.67"
+    },
+    {
+      "key": "drag.scenario2_navigationSweep.dropped",
+      "label": "drag scenario2_navigationSweep: dropped frames · long tasks",
+      "value": "0 · 0"
+    },
+    {
+      "key": "drag.scenario2_navigationSweep.main",
+      "label": "drag scenario2_navigationSweep: main thread ms per frame",
+      "value": 1.1
+    },
+    {
+      "key": "review.alone (round 1).1",
+      "label": "review alone (round 1), 1 thread(s): time · depth · p95/p99 frame",
+      "value": "17.0 s · 17.4 / 15 · 16.67 / 16.67 ms"
+    },
+    {
+      "key": "review.alone (round 1).2",
+      "label": "review alone (round 1), 2 thread(s): time · depth · p95/p99 frame",
+      "value": "17.0 s · 17.3 / 14 · 16.67 / 16.67 ms"
+    },
+    {
+      "key": "review.alone (round 1).4",
+      "label": "review alone (round 1), 4 thread(s): time · depth · p95/p99 frame",
+      "value": "17.1 s · 17.1 / 13 · 16.67 / 16.67 ms"
+    },
+    {
+      "key": "review.live (round 1).1",
+      "label": "review live (round 1), 1 thread(s): time · depth · p95/p99 frame",
+      "value": "17.1 s · 17.3 / 15 · 16.67 / 16.67 ms"
+    },
+    {
+      "key": "review.live (round 1).2",
+      "label": "review live (round 1), 2 thread(s): time · depth · p95/p99 frame",
+      "value": "17.0 s · 17.3 / 11 · 16.67 / 16.67 ms"
+    },
+    {
+      "key": "review.live (round 1).4",
+      "label": "review live (round 1), 4 thread(s): time · depth · p95/p99 frame",
+      "value": "17.0 s · 17.8 / 15 · 16.67 / 16.67 ms"
+    },
+    {
+      "key": "review.alone (round 2).1",
+      "label": "review alone (round 2), 1 thread(s): time · depth · p95/p99 frame",
+      "value": "17.1 s · 17.3 / 14 · 16.67 / 16.67 ms"
+    },
+    {
+      "key": "review.alone (round 2).2",
+      "label": "review alone (round 2), 2 thread(s): time · depth · p95/p99 frame",
+      "value": "17.1 s · 17.3 / 13 · 16.67 / 16.67 ms"
+    },
+    {
+      "key": "review.alone (round 2).4",
+      "label": "review alone (round 2), 4 thread(s): time · depth · p95/p99 frame",
+      "value": "17.1 s · 17.5 / 14 · 16.67 / 16.67 ms"
+    },
+    {
+      "key": "review.live (round 2).1",
+      "label": "review live (round 2), 1 thread(s): time · depth · p95/p99 frame",
+      "value": "17.0 s · 17.4 / 15 · 16.67 / 16.67 ms"
+    },
+    {
+      "key": "review.live (round 2).2",
+      "label": "review live (round 2), 2 thread(s): time · depth · p95/p99 frame",
+      "value": "17.0 s · 17.4 / 14 · 16.67 / 16.67 ms"
+    },
+    {
+      "key": "review.live (round 2).4",
+      "label": "review live (round 2), 4 thread(s): time · depth · p95/p99 frame",
+      "value": "17.1 s · 17.3 / 14 · 16.67 / 16.67 ms"
+    },
+    {
+      "key": "tasks.count",
+      "label": "tasks: tasks of 50 ms or more after page load",
+      "value": 0
+    },
+    {
+      "key": "tasks.long",
+      "label": "tasks: flows with a long task",
+      "value": "none"
+    },
+    {
+      "key": "memory.slope",
+      "label": "memory: heap KB per game",
+      "value": 7.1
+    },
+    {
+      "key": "memory.heap",
+      "label": "memory: heap growth MB",
+      "value": 0.37
+    },
+    {
+      "key": "memory.dom",
+      "label": "memory: DOM growth · reachable DOM growth",
+      "value": "88 · 47"
+    },
+    {
+      "key": "memory.listeners",
+      "label": "memory: listener growth",
+      "value": "0"
+    }
+  ]
+}
