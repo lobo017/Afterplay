@@ -61,6 +61,11 @@ export interface BoardOverlayState {
   hoveredSquare: Square | null;
   /** The hovered square is one the held piece may be dropped on (stronger highlight). */
   hoveredIsTarget?: boolean;
+  /**
+   * The hover is under a finger (a touch drag): a larger ring centred on the square, so it shows around the finger
+   * while the lifted piece is drawn above it.
+   */
+  hoveredIsTouch?: boolean;
   lastMove: { from: Square; to: Square } | null;
   /**
    * A move kept highlighted whatever else happens on the board (the move I played in the game, on a puzzle from it),
@@ -290,15 +295,23 @@ export class BoardOverlay {
 
     // 1. Check hover square fast path (only updates attributes on the single hover <rect>)
     const hoverKey = state.hoveredSquare
-      ? `${state.flipped ? '1' : '0'}:${state.hoveredSquare}:${state.hoveredIsTarget ? 'T' : ''}`
+      ? `${state.flipped ? '1' : '0'}:${state.hoveredSquare}:${state.hoveredIsTarget ? 'T' : ''}:${state.hoveredIsTouch ? 'F' : ''}`
       : '';
     if (hoverKey !== this.lastHoverKey) {
       this.lastHoverKey = hoverKey;
       changed = true;
       if (state.hoveredSquare) {
         const coords = squareToBoardCoords(state.hoveredSquare, state.flipped);
-        this.hoverRectEl.setAttribute('x', String(coords.x + 4));
-        this.hoverRectEl.setAttribute('y', String(coords.y + 4));
+        // A square is 100 units. A mouse: an inset frame (92). A finger: a ring of 1.5 squares on the square's centre.
+        const touch = Boolean(state.hoveredIsTouch);
+        const inset = touch ? -25 : 4;
+        const size = touch ? 150 : 92;
+        this.hoverRectEl.setAttribute('x', String(coords.x + inset));
+        this.hoverRectEl.setAttribute('y', String(coords.y + inset));
+        this.hoverRectEl.setAttribute('width', String(size));
+        this.hoverRectEl.setAttribute('height', String(size));
+        this.hoverRectEl.setAttribute('rx', touch ? '75' : '6');
+        this.hoverRectEl.setAttribute('data-touch', String(touch));
         this.hoverRectEl.setAttribute('data-square', state.hoveredSquare);
         this.hoverRectEl.setAttribute('data-target', String(Boolean(state.hoveredIsTarget)));
         this.hoverRectEl.setAttribute('visibility', 'visible');

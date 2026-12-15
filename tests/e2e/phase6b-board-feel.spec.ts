@@ -175,7 +175,7 @@ test.describe('Phase 6b — board feel', () => {
     await expect(page.getByTestId('overlay-selected-square')).toHaveCount(0);
   });
 
-  test('touch: the dragged piece is drawn above the finger and drops on the square under it; a tap selects', async ({
+  test('touch: the dragged piece is drawn above the finger and drops on the square under the finger; a tap selects', async ({
     page,
   }) => {
     await openPlay(page);
@@ -214,7 +214,7 @@ test.describe('Phase 6b — board feel', () => {
     expect(await hasPiece(page, 'e2')).toBe(true);
     await expect(page.locator('html')).not.toHaveClass(/wc-grabbing/);
 
-    // A drag: finger on e3, the pawn drawn 0.8 squares higher, over e4
+    // A drag: finger on e3, the pawn drawn 0.8 squares higher; the hover and the drop are the finger's square, e3 (D4)
     await touch('pointerdown', e2.cx, e2.cy);
     await touch('pointermove', e2.cx, e2.cy - e2.height * 0.5);
     await touch('pointermove', e3.cx, e3.cy);
@@ -224,9 +224,9 @@ test.describe('Phase 6b — board feel', () => {
     expect(m, held.transform).not.toBeNull();
     expect(Number(m![1])).toBeCloseTo(400, 0);
     expect(Number(m![2])).toBeCloseTo(420, 0);
-    await expect(page.getByTestId('overlay-hover-square')).toHaveAttribute('data-square', 'e4');
+    await expect(page.getByTestId('overlay-hover-square')).toHaveAttribute('data-square', 'e3');
     await touch('pointerup', e3.cx, e3.cy);
-    await expect.poll(() => hasPiece(page, 'e4')).toBe(true);
+    await expect.poll(() => hasPiece(page, 'e3')).toBe(true);
     expect(await hasPiece(page, 'e2')).toBe(false);
   });
 

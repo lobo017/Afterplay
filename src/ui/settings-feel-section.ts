@@ -22,7 +22,8 @@ const FEEL_HINTS: Record<BoardFeelKey, string> = {
   liftScale: 'How much a picked-up piece grows',
   snapMs: 'How long a dropped piece takes to glide into its square',
   dropTolerance: 'How far past a legal square a drop still lands on it',
-  touchOffset: 'How far above your finger a dragged piece is drawn',
+  touchOffset:
+    'How far above your finger a dragged piece is drawn. It only moves the piece you see: it lands on the square under your finger',
   animationMs: 'How long a played move takes to slide',
 };
 

@@ -953,6 +953,15 @@ html.wc-grabbing * {
   stroke-width: 7;
 }
 
+/* Under a finger (a touch drag): a larger ring around the finger, lighter inside so the squares around stay readable */
+.wc-drag-hover[data-touch='true'] {
+  fill: rgba(241, 245, 249, 0.06);
+}
+
+.wc-drag-hover[data-touch='true'][data-target='true'] {
+  fill: rgba(56, 189, 248, 0.14);
+}
+
 /* Review classification icon on the corner of the current move's square */
 .wc-board-badge-layer {
   position: absolute;

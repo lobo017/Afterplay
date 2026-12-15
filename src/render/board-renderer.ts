@@ -462,6 +462,8 @@ export class BoardRenderer {
   private pendingPromotion: PendingPromotionState | null = null;
   private pendingConfirm: PendingConfirmState | null = null;
   private cachedBoardRect: DOMRect | null = null;
+  /** The animation frame that clears the cached rect while a drag is active (null when none is scheduled). */
+  private rectFrame: number | null = null;
   private resizeObserver: ResizeObserver | null = null;
   /** A right-click that cancelled a drag must not also open the browser menu. */
   private suppressContextMenuUntil = 0;
@@ -703,6 +705,20 @@ export class BoardRenderer {
   private readonly invalidateBoardRect = (): void => {
     this.cachedBoardRect = null;
   };
+
+  /**
+   * While a piece is held, the cached rect is cleared in every animation frame, so the next pointer move measures the
+   * board again: at most one layout read per frame, and the drag follows a board that moved with no scroll, resize or
+   * size change (a chip or banner appearing above it, a scroll with no scroll event). Stops when the drag ends.
+   */
+  private remeasureEachFrameWhileDragging(): void {
+    if (this.rectFrame !== null || typeof requestAnimationFrame !== 'function') return;
+    const tick = (): void => {
+      this.cachedBoardRect = null;
+      this.rectFrame = this.dragState ? requestAnimationFrame(tick) : null;
+    };
+    this.rectFrame = requestAnimationFrame(tick);
+  }
 
   /** Whether a press on `square` would pick up a piece (for the grab cursor). */
   private canPickUp(square: Square): boolean {
@@ -1080,6 +1096,7 @@ export class BoardRenderer {
       selectedSquare: this.selectedSquare,
       hoveredSquare: this.hoveredSquare,
       hoveredIsTarget: this.hoveredIsTarget,
+      hoveredIsTouch: this.dragState?.isTouch === true,
       lastMove: this.lastMove,
       playedMove: this.playedMove,
       checkSquare,
@@ -1164,7 +1181,8 @@ export class BoardRenderer {
       this.kbActive = false;
       this.setKeyboardCursor(null, false);
     }
-    // Refresh cached board rect once on pointerdown (never inside pointermove!)
+    // Measured again on every press, before the square is computed: the cached rect can be stale with no event
+    // having said so (a scroll WebKit sent no scroll event for, a row above the board that grew)
     this.cachedBoardRect = this.measureBoardRect();
 
     const sq = this.squareFromClientPoint(event.clientX, event.clientY);
@@ -1233,6 +1251,7 @@ export class BoardRenderer {
           targets: null,
         };
         this.dragState = drag;
+        this.remeasureEachFrameWhileDragging();
         this.liftPiece(drag, event.clientX, event.clientY);
       }
 
@@ -1415,9 +1434,17 @@ export class BoardRenderer {
   }
 
   /**
-   * Where the held piece's centre is, in squares from the board's top-left corner. A touch
-   * drag draws the piece `touchOffset` squares above the finger so it stays visible; the
-   * drop square is the one under the piece.
+   * Where the pointer is, in squares from the board's top-left corner. The hover and drop square come from here, for a
+   * touch drag too: the square under the finger, not the one under the piece drawn above it (audit round 2, D4).
+   */
+  private pointerBoardPoint(clientX: number, clientY: number, rect: DOMRect): { x: number; y: number } {
+    return { x: ((clientX - rect.left) / rect.width) * 8, y: ((clientY - rect.top) / rect.height) * 8 };
+  }
+
+  /**
+   * Where the held piece's centre is drawn, in squares from the board's top-left corner: at the pointer, or for a
+   * touch drag `touchOffset` squares above the finger, so the finger doesn't hide it. Drawing only: it never decides
+   * the drop square.
    */
   private heldPiecePoint(
     drag: ActiveDragState,
@@ -1425,12 +1452,11 @@ export class BoardRenderer {
     clientY: number,
     rect: DOMRect,
   ): { x: number; y: number } {
-    const x = ((clientX - rect.left) / rect.width) * 8;
-    let y = ((clientY - rect.top) / rect.height) * 8;
+    const point = this.pointerBoardPoint(clientX, clientY, rect);
     if (drag.isTouch && drag.isDragging) {
-      y -= this.feel.touchOffset;
+      point.y -= this.feel.touchOffset;
     }
-    return { x, y };
+    return point;
   }
 
   /** Moves the held piece (compositor-only transform, no layout reads). */
@@ -1459,7 +1485,7 @@ export class BoardRenderer {
   private dropSquareFor(drag: ActiveDragState, clientX: number, clientY: number): Square | null {
     const rect = this.getBoardRect();
     if (rect.width <= 0 || rect.height <= 0) return null;
-    const { x, y } = this.heldPiecePoint(drag, clientX, clientY, rect);
+    const { x, y } = this.pointerBoardPoint(clientX, clientY, rect);
     return resolveDropSquare(x, y, this.dragTargets(drag), this.feel.dropTolerance, this.flipped);
   }
 
@@ -2367,6 +2393,8 @@ export class BoardRenderer {
     window.removeEventListener('contextmenu', this.handleWindowContextMenu, true);
     this.boardEl.removeEventListener('contextmenu', this.handleContextMenu);
     window.removeEventListener('keydown', this.handleKeyDown);
+    if (this.rectFrame !== null) cancelAnimationFrame(this.rectFrame);
+    this.rectFrame = null;
     this.clearPremoveFlash();
     if (this.dragState) this.releaseHeldPiece(this.dragState);
     this.unsubscribeFeel();
