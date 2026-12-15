@@ -312,7 +312,7 @@ engine, ≤ 2 threads, 16 MB hash; a board review pauses live analysis), persist
 WebKit-only bugs fixed in the app (focus return, selects, date filters, safe areas). Commit `96da4fd`; Juno gate passed: unit
 605/605 (505993), e2e chromium ×2 165/165 (505994), webkit ×2 139/139 (505995), webkit-iphone ×2 140/140 (505996), 0 failed, 0
 flaky. Preview build `f32cb599143d`, `check:hosted` 15/15 (Chrome) and 16/16 (iPhone WebKit). Plan, fixes and test changes:
-[phase-11](progress/phase-11.md).
+[phase-11](phase-11.md).
 - **wc-perf 505997 (stage 2's perf run): passed** (ran 14:27 Juno time on 2026-11-10, read in the stage 3 session; `meta.json`
   commit `96da4fd667`, `repo-changes.txt` empty, exit 0): all four scripts. `perf:drag` p95 16.67 ms in all four windows, 0
   dropped, 0 long tasks, main thread 0.65–1.37 ms per frame, input 0.36 and 0.72 ms, start-up 243 ms, idle 0 rAF;
@@ -330,7 +330,7 @@ storage; the Tournament Green board and the Classic (Cburnett, GPL-2.0-or-later)
 `/start/sample/`. Commit `3022fd6`; Juno gate passed: unit 631 + 1 skipped (506634), e2e chromium ×2 172/172 (506631), webkit
 ×2 146/146 (506632), webkit-iphone ×2 147/147 (506633), 0 failed, 0 flaky, perf all four (506635). Preview build
 `ac2ddadcf5ce` (`https://7a509bcb.wizards-chess-4tu.pages.dev`), `check:hosted` 23/23 (Chrome) and 24/24 (iPhone WebKit). Plan,
-decisions, test changes and numbers: [phase-11](progress/phase-11.md).
+decisions, test changes and numbers: [phase-11](phase-11.md).
 - **Personal presets** live only in `gift.local/start/<random name>/preset.json` (`npm run build:local`). A draft is there, with
   `gift.local/README.md` listing what is still the user's to decide. **Nothing personal has been uploaded.** For the gift to
   work from a link the preset has to be on the host at its secret address (`deploy:preview -- --with-local-presets`): **the
@@ -350,7 +350,7 @@ test hook kept, pinned by `tests/unit/storage-names.test.ts`. New Pages project 
 Juno remotes set). iPhone Safari: a first-run link shows the Add to Home Screen guide first, "Continue in Safari" then the welcome.
 Juno gate on `5f60eb8` passed: unit 506960, e2e chromium/webkit/webkit-iphone ×2 506957–506959 (0 failed, 0 flaky), perf **506961
 failed** on `perf-drag`'s premove check and the rerun **506989 passed** (a known random-input flake, four earlier passes). Preview
-`https://dd556568.afterplay-c0x.pages.dev`, `check:hosted` Chrome 24/24 and iPhone 25/25. Full log: [phase-11](progress/phase-11.md).
+`https://dd556568.afterplay-c0x.pages.dev`, `check:hosted` Chrome 24/24 and iPhone 25/25. Full log: [phase-11](phase-11.md).
 - **Open:** `perf-drag` should log the bot's moves or seed its bot so a premove-check failure shows its cause; a real iPhone is
   not tried; production still serves the old build under the old name until the final deploy.
 
@@ -369,7 +369,7 @@ and the opponent shortlist are personal: they are in the scratch folder and go t
   `~/scratch/wizard-chess-hpc/history/` until deleted by hand; the opponent for head-to-head is the user's pick.
 
 Stage 4's plan as written before the work (files, where the data lives, deviations, risks):
-[phase-11](progress/phase-11.md).
+[phase-11](phase-11.md).
 
 ### Stage 6 (PROGRESS.md lines 145–185, verbatim)
 
@@ -538,7 +538,7 @@ Settings › Your data reads the player's public monthly archives from `api.ches
 records, so a restore and a sync, in either order and any number of times, keep every game once. It is the site's only runtime network
 request, made only on that button (AGENTS.md, SPEC.md, `network-exception.test.ts`). Code: `src/sync/chesscom-archive.ts`, `chesscom-sync.ts`;
 tests: `chesscom-sync.test.ts` (27), `network-exception.test.ts` (5), `phase11-sync.spec.ts` (4 × 3 projects), an 18th `perf:tasks` flow. The badge
-reads "Offline shell · network only for the Chess.com sync". Full log: [phase-11](progress/phase-11.md).
+reads "Offline shell · network only for the Chess.com sync". Full log: [phase-11](phase-11.md).
 - **Deviation from the spec ("Respect ETags"):** a page cannot use them (`ETag` is not exposed to scripts, `If-None-Match` is refused by
   the API's CORS preflight). A month is final once it was stored at least 24 h after it ended (UTC) and is never asked for again; open
   months are; the browser's own cache still revalidates.
@@ -555,7 +555,7 @@ iPhone showed it: a Home Screen app added on a second visit started as the plain
 is too late for an install). The worker now answers a link with that link's own page on every visit (`src/sw-links.ts`). Links are never
 listed in `sw.js` (it is public; a personal link's name is its only secret): one is learned when it is opened (the host is asked once; slug
 and app name are kept in the cache `wizards-chess-links-v1`, which survives updates), then written from the cached build with the build's
-own function, so it also opens with no network. Plan, deviations and limits: [phase-11](progress/phase-11.md).
+own function, so it also opens with no network. Plan, deviations and limits: [phase-11](phase-11.md).
 - **Tests, written first:** `phase11-link-worker.spec.ts` (two visits; a new link while the worker is in control; the installed launch
   path: the `start_url` of the second visit's manifest, opened with empty storage and standalone on, then offline; 3 tests × 3 projects)
   failed 9 of 9 on `b0a511f` and pass on the fix; `sw-links.test.ts` (16); the new cache name is pinned in `storage-names.test.ts`;
@@ -573,7 +573,7 @@ game has no "my color", Insights count nothing. A library with saved usernames i
 - **Deviation from the spec** (Phase 5, "Lichess `Lobo017` for now; Phase 5b adds a settings field"): the settings field exists, so the
   interim name is gone. The name stays in fixtures, docs and the extension's tests as an example player.
 - **Tests that relied on the default now save the account themselves, no assertion loosened** (`tests/e2e/helpers/accounts.ts`); the one
-  assertion that stated the default itself (`accountsFromSettings(null)`) now expects none. The list with reasons: [phase-11](progress/phase-11.md).
+  assertion that stated the default itself (`accountsFromSettings(null)`) now expects none. The list with reasons: [phase-11](phase-11.md).
 
 ### Juno gate on `5f3274e`, 2026-11-13: passed
 
@@ -665,7 +665,7 @@ was saved, and the app's `importBackupJson` took the whole restore file in the u
 shortlist are personal: they are in the scratch folder and go to `gift.local/history/`, not here.
 - **Open:** the restore file holds games only; the app cannot load it from a first-run link yet (Settings › Your data › Restore takes it);
   the raw files stay in `~/scratch/wizard-chess-hpc/history/` until deleted by hand; the opponent for head-to-head is the user's pick.
-  Plan, files, deviations, risks: [phase-11](progress/phase-11.md).
+  Plan, files, deviations, risks: [phase-11](phase-11.md).
 
 ### Stage 6 (moved 2026-11-14)
 
