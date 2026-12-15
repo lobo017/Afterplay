@@ -302,7 +302,7 @@ export class PlayController {
   private resignConfirmEl!: HTMLElement;
   /** The game's action rows (actions, resign confirm, game over), in page order: on a phone they follow my player bar. */
   private actionRowEls: HTMLElement[] = [];
-  /** "Thinking… · Cancel premove" in the status header while premoves are queued (a touch screen's way to cancel them). */
+  /** "Thinking… · Cancel N" in the status header while premoves are queued (a touch screen's way to cancel them). */
   private premoveChip!: StatusChip;
   private premoveCount = 0;
   /** "Paused · Resume": a restored game, or a timed game paused while the page was hidden. */
@@ -2173,8 +2173,9 @@ export class PlayController {
   /**
    * The premove chip. While the bot is to move it takes the banner's place and says "Thinking…" itself, since beside
    * the banner it would squeeze "Thinking…" to under half its width on a 375-390 px phone (measured 2026-12-13): it
-   * reads "Thinking… · Cancel premove" or, for two or more, "Thinking… · Cancel N" (the button's name says "Cancel N
-   * premoves"). Otherwise (the bot is not thinking, which the queue rarely outlives) it sits beside the banner:
+   * reads "Thinking… · Cancel N" for every count, "Thinking… · Cancel 1" too (the button's name says "Cancel 1 premove"
+   * or "Cancel N premoves"; under Android's Roboto at 360 px, "Cancel premove" left 8.2 px: gate run 49542514514).
+   * Otherwise (the bot is not thinking, which the queue rarely outlives) it sits beside the banner:
    * "Premove queued · Cancel" or "N premoves queued · Cancel".
    *
    * Called in the frame where the bot's move plays a premove (the adapter already has the premove, so it is the bot's
@@ -2189,12 +2190,11 @@ export class PlayController {
       this.premoveChip.setVisible(false);
       return;
     }
-    const cancelWhat = n === 1 ? 'Cancel premove' : `Cancel ${n} premoves`;
+    const cancelWhat = n === 1 ? 'Cancel 1 premove' : `Cancel ${n} premoves`;
     if (!this.gameOver && this.adapter.turn() !== this.playerColor) {
       this.premoveChip.setText('Thinking…');
-      // From 2 queued the label drops "premoves" so it fits a 375 px phone; the button's name keeps the full words
-      if (n >= 2) this.premoveChip.setButton(`Cancel ${n}`, cancelWhat);
-      else this.premoveChip.setButton(cancelWhat);
+      // The label is the count alone so it fits a 360 px phone; the button's name keeps the full words
+      this.premoveChip.setButton(`Cancel ${n}`, cancelWhat);
       this.premoveChip.setPlacement('replace');
     } else {
       this.premoveChip.setText(n === 1 ? 'Premove queued' : `${n} premoves queued`);

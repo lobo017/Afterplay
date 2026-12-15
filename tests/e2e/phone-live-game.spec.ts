@@ -369,7 +369,7 @@ for (const slot of PHONE_SIZES) {
       // The bot searches again; while it thinks the premove chip is back
       await expect(page.getByTestId('premove-chip')).toBeVisible();
       await expect(page.getByTestId('premove-chip')).toContainText('Thinking…');
-      await expect(page.getByTestId('btn-premove-cancel')).toHaveText('Cancel premove');
+      await expect(page.getByTestId('btn-premove-cancel')).toHaveText('Cancel 1');
       await expect.poll(() => plies(page), { timeout: 30_000 }).toBe(2);
       expect((await mainLine(page))[1]).toBe('e5');
       expect(await premoves(page)).toEqual([]);

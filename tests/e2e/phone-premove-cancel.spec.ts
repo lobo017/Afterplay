@@ -11,7 +11,8 @@ import { PHONE_SIZES, isTouchProject, phoneSize } from './helpers/device';
 // - right-click arrows, right-click clear and Escape are unchanged.
 // While premoves are queued a chip in the status header cancels them. Beside the banner it would squeeze "Thinking…"
 // on a 375-390 px phone, so while the bot is to move it takes the banner's place and says "Thinking…" itself:
-// "Thinking… · Cancel premove" for one, "Thinking… · Cancel 2" for more (the button's name is "Cancel 2 premoves").
+// "Thinking… · Cancel N" for every count: "Thinking… · Cancel 1" (the button's name is "Cancel 1 premove"),
+// "Thinking… · Cancel 2" ("Cancel 2 premoves"). "Cancel premove" for one left 8.2 px under Android's Roboto at 360 px.
 // Every count up to 20 leaves at least 8 px beside the eval pill. The banner stays a live region for screen readers.
 
 const SCREENSHOT_DIR = path.join('test-results', 'phone-premove-cancel-screens');
@@ -174,14 +175,14 @@ test.describe('Premove cancel on a touch screen', () => {
 
       await queueByTaps(page, [['e7', 'e5']]);
       await expect(chip).toBeVisible();
-      await expect(chip).toHaveText('Thinking… · Cancel premove');
+      await expect(chip).toHaveText('Thinking… · Cancel 1');
       await expectThinkingInFull(page);
       const one = await headerLayout(page);
       expect(one.header.height).toBe(without.header.height);
       expect(one.headerPageTop).toBe(without.headerPageTop);
       expect(one.button.height).toBeGreaterThanOrEqual(44);
       // Screen readers: the button says what it cancels, and the banner is still announced
-      await expect(page.getByRole('button', { name: 'Cancel premove' })).toBeVisible();
+      await expect(page.getByRole('button', { name: 'Cancel 1 premove' })).toBeVisible();
       await expect(page.getByTestId('game-view').getByRole('status')).toHaveText('Thinking…');
 
       await queueByTaps(page, [['g8', 'f6']]);
@@ -213,9 +214,9 @@ test.describe('Premove cancel on a touch screen', () => {
       const free: string[] = [];
       for (let n = 1; n <= 20; n++) {
         await queueKnightShuffle(n);
-        await expect(chip).toHaveText(n === 1 ? 'Thinking… · Cancel premove' : `Thinking… · Cancel ${n}`);
+        await expect(chip).toHaveText(`Thinking… · Cancel ${n}`);
         await expect(page.getByTestId('btn-premove-cancel')).toHaveAccessibleName(
-          n === 1 ? 'Cancel premove' : `Cancel ${n} premoves`,
+          n === 1 ? 'Cancel 1 premove' : `Cancel ${n} premoves`,
         );
         const l = await headerLayout(page);
         expect(l.chipFree, `room left beside the chip with ${n} queued at ${at}`).toBeGreaterThanOrEqual(8);
@@ -321,7 +322,7 @@ test.describe('Premove cancel on a touch screen', () => {
       await page.mouse.move(to.x, to.y, { steps: 6 });
       await page.mouse.up();
       expect(await premoves(page)).toEqual(['e7e5']);
-      await expect(page.getByTestId('premove-chip')).toHaveText('Thinking… · Cancel premove');
+      await expect(page.getByTestId('premove-chip')).toHaveText('Thinking… · Cancel 1');
 
       // And dropped on one of its premove squares it is queued
       const c6 = await squareCenter(page, 'c6');
@@ -346,7 +347,7 @@ test.describe('Premove cancel on a touch screen', () => {
       // f6 is a knight's square from g8, but the queue is full: the premove is refused and the queue stays
       await tap(page, 'f6');
       expect(await premoves(page)).toEqual(['e7e5']);
-      await expect(page.getByTestId('premove-chip')).toHaveText('Thinking… · Cancel premove');
+      await expect(page.getByTestId('premove-chip')).toHaveText('Thinking… · Cancel 1');
 
       // A square that is not one of its premove squares still clears
       await tap(page, 'g8');
@@ -370,7 +371,7 @@ test.describe('Premove cancel on a touch screen', () => {
       // The bot's first move: e5 plays at once and the bot thinks again, one premove left
       await expect.poll(async () => (await mainLine(page)).length, { timeout: 30_000 }).toBe(2);
       expect((await mainLine(page))[1]).toBe('e5');
-      await expect(chip).toHaveText('Thinking… · Cancel premove');
+      await expect(chip).toHaveText('Thinking… · Cancel 1');
       await expectThinkingInFull(page);
 
       // Its second: Nf6 plays and the chip goes, the banner reads "Thinking…" again

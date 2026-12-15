@@ -135,7 +135,7 @@ build `c05c931e365e`. The site's only runtime network request, made only on that
   - 3, Android back gesture: `src/ui/back-stack.ts`; flat tabs, sub-screens and overlays stacked on top, opens and closes serialized; back never ends a game, and on the start screen with a game running the first back shows "press back again to leave" (guard pushed inside the user gesture).
   - 4, Story "Open this game" (finding b): the cascade bug in `main.css` that keeps the intended smaller size from applying.
   - 5, Tab stops on macOS (finding c): proven in the test by a minimal-page probe, then Option+Tab on macOS WebKit only (D7).
-  - 6, (a) popup X (finding d): `fitPopup` idempotent, no re-fit on `pointerenter` while open; (b) `phase5b-games:244` leaves out the phone profile's threat search (D8); (c) `phase8-insights.spec.ts:375` (the `games-tab-library` `aria-selected` message), now seen on all engines: find the race and fix the test or the app, so that it leaves the known-flakes list this round.
+  - 6, (a) popup X (finding d): `fitPopup` idempotent, no re-fit on `pointerenter` while open; (b) `phase5b-games:244` leaves out the phone profile's threat search (D8); (c) `phase8-insights.spec.ts:375` (the `games-tab-library` `aria-selected` message), now seen on all engines: find the race and fix the test or the app, so that it leaves the known-flakes list this round; (d) watch `phase3.spec.ts:353` (the human-like delay measured 563 ms against 700 on webkit-iphone, gate run 49559907500): if it recurs, find why the bot answered early.
   - 7, install on Android: `beforeinstallprompt` captured early, an "Install app" row in About while the browser offers it (also desktop Chrome, D12), a one-time offer on a first-run link; the iPhone guide row only on Apple touch devices.
   - 8, optional vibration (Play only, D13) and keep the screen on during a game, both off by default and shown only where the API exists.
 - **Decisions D1–D13 (owner, 2026-12-15): all as recommended.** Among them: a small macOS `probe.yml` for evidence before test changes, each run on the owner's go (D1); trial 2's macOS artifacts may be downloaded (D2); flat tabs (D5); the start-screen back notice (D6); short Android lines in SPEC.md Phase 11 (D11). Three changes added by the owner: the back guard is pushed inside the user gesture, overlay opens and closes are serialized (item 3), and the preview carries the local presets and is checked against release 8.
@@ -152,7 +152,7 @@ build `c05c931e365e`. The site's only runtime network request, made only on that
   - **Docs:** the three links in the Juno block moved to `docs/progress/phase-9.md` in item 0 now resolve from that folder (path changes only: `../../hpc/README.md`, `phase-9.md` twice).
   - **Counts (`--list`):** chromium 502, webkit 476, webkit-iphone 476 (unchanged); chromium-android 166 (165 + the font guard).
   - **Local checks (laptop on AC; installed Chrome, Windows fonts, no Roboto):** typecheck, lint, format clean; unit 1,579 passed, 1 skipped; build ok. chromium-android: 161 passed, 3 skipped, 2 failed on the first run; the `maximum-scale` check was fixed in the test (above). The changed specs on chromium and webkit-iphone: 162 passed, 4 skipped, 0 failed.
-  - **Open finding:** `phone-premove-cancel.spec.ts:165` at 360x740 on chromium-android: 6.85 px left beside the chip with 1 queued, limit 8 (both local runs, Windows fonts). The app's header is tight at 360 px; not fixed in item 1. The gate (Roboto) shows whether it holds with an Android phone's font.
+  - **Open finding:** `phone-premove-cancel.spec.ts:165` at 360x740 on chromium-android: 6.85 px left beside the chip with 1 queued, limit 8 (both local runs, Windows fonts). The app's header is tight at 360 px; not fixed in item 1. The gate (Roboto) shows whether it holds with an Android phone's font. Under Roboto it left 8.2 px (gate run 49542514514); the chip now uses the count form (below).
 - **Gate run 49542514514 on `f7004b9` (item 1, `iphone_runner=ubuntu`, 2026-12-15; owner's go): FAIL.** Trust and privacy clean in all 10 jobs (commit `f7004b94fc` tested as requested, repo unchanged, privacy guard ok in checkout, dist and artifacts). Push check 49541867986 before it passed (unit 1,578 / 2 skipped).
 
   | Job (ubuntu-24.04, playwright:v1.64.1-noble) | Passed / skipped / failed | Test time |
@@ -171,6 +171,30 @@ build `c05c931e365e`. The site's only runtime network request, made only on that
   - `phase8-insights.spec.ts:375` failed in chromium run 2 (passed in run 1) with the known `games-tab-library` `aria-selected` message; tagged NEW only because the list had it for webkit and webkit-iphone. Now listed for chromium too (`known-flakes.json`, Known issues) and to be fixed in item 6 (c).
   - The premove chip test at 360x740, which failed on the laptop (Windows fonts), passed in both Android runs, but under the all-Roboto rule; to be read again with the fixed rule.
   - **Perf (report-only; GitHub ubuntu-24.04 runner in playwright:v1.64.1-noble; Juno 581395 for orientation only):** all four completed; drag p95 16.67 ms in all four windows, analysis drag p99 33.33 ms with 4 dropped frames and 0 long tasks (Juno 16.67, 0), main thread 1.34–3.38 ms per frame; start-up 122 ms; review 17.2–18.1 s (Juno 17.0–17.1); 0 tasks of 50 ms or more; memory 3.5 KB per game, +0.17 MB, listeners +0.
+
+- **Gate run 49559907500 on `dab6bdb` (font rule fix, `iphone_runner=ubuntu`, 2026-12-15; owner's go): FAIL.** Trust and privacy clean (commit `dab6bdb199` tested as requested, repo unchanged, privacy guard ok in checkout, dist and artifacts). Push check 49559194413 before it passed (unit 1,578 / 2 skipped).
+
+  | Job (ubuntu-24.04, playwright:v1.64.1-noble) | Passed / skipped / failed | Test time |
+  | --- | --- | --- |
+  | unit | 1,578 / 2 / 0 | 49 s |
+  | chromium run 1 | 499 / 3 / 0 | 25 min |
+  | chromium run 2 | 499 / 3 / 0 | 26 min |
+  | webkit run 1 | 473 / 3 / 0 | 32 min |
+  | webkit run 2 | 473 / 3 / 0 | 33 min |
+  | webkit-iphone run 1 | 472 / 2 / 2 | 52 min |
+  | webkit-iphone run 2 | 474 / 2 / 0 | 39 min |
+  | chromium-android run 1 | 163 / 2 / 1 | 6 min |
+  | chromium-android run 2 | 163 / 2 / 1 | 6 min |
+
+  - **The font guard ran and failed in both Android runs** ("system-ui is Roboto"): widths app font and `system-ui` 110.25 px, `sans-serif` 112.95, Roboto 111.66, `'DejaVu Sans'` 100.42. `qual="first"` freed the other families but no generic one reached Roboto. **Cause (owner, measured with `CSS.getPlatformFontsForNode` in Linux Chrome):** on Linux, `system-ui` follows fontconfig's default sans-serif, and CSS `sans-serif` asks fontconfig for Arial (Liberation Sans, 112.95 px). DejaVu Sans is not in the image; its 100.42 px was the serif fallback.
+  - webkit-iphone run 1: `phase3-premoves.spec.ts:337` (known flake, passed in run 2) and `phase3.spec.ts:353` (NEW: the human-like delay measured 563 ms against at least 700; passed in run 2; watched in item 6 (d)).
+  - Premove chip at 360x740 on chromium-android: 12.0 px free with 1 queued, but in the 110.25 px font, not Roboto. The only reading under real Roboto is gate run 49542514514: "Thinking… · Cancel premove" 190.2 px wide, **8.2 px free** (limit 8).
+  - **Perf (report-only; GitHub ubuntu-24.04 runner in playwright:v1.64.1-noble):** `perf:review` ended with exit code 1 (one live round-1 4-thread run had a 54 ms long task); review 17.4–18.6 s (Juno 17.0–17.1); drag p95 16.67 ms, analysis drag p99 33.34 ms with 9 dropped frames, 0 long tasks; start-up 170 ms; 0 tasks of 50 ms or more; memory 6.3 KB per game, +0.26 MB, listeners +0.
+- **Fix ("Round 2 item 1: Roboto by name, chip count form"; owner's rules, 2026-12-15).**
+  - `scripts/ci/fonts-android.conf`: the system setup, then aliases `sans-serif` and `system-ui` → prefer Roboto (`binding="strong"`), and Roboto prepended where a request names Arial or Helvetica first (`qual="first"`; real Android maps both to Roboto). The unit test checks exactly these four rules.
+  - The font guard checks names, not widths: through CDP (`CSS.getPlatformFontsForNode`) the app font, `system-ui`, `sans-serif` and Roboto must report `familyName` Roboto, and `serif` must not (annotation "font names"). The DejaVu comparison is gone.
+  - Premove chip: the count form for every N while the bot thinks. "Thinking… · Cancel 1" (old "Thinking… · Cancel premove"); the button's name "Cancel 1 premove" (old "Cancel premove", also beside the banner); 2 and up unchanged ("Cancel N", name "Cancel N premoves"). Exact texts changed in `phone-premove-cancel.spec.ts` (`:178`, `:185`, `:217-219`, `:325`, `:350`, `:374`: old `'Thinking… · Cancel premove'` / `'Cancel premove'`, new `'Thinking… · Cancel 1'` / `'Cancel 1 premove'`) and `phone-live-game.spec.ts:372` (old `toHaveText('Cancel premove')`, new `toHaveText('Cancel 1')`). The 8 px limit is unchanged.
+  - **Widths under Roboto (gate run 49542514514):** at 360x740 "Cancel 2"–"Cancel 9" 147.4 px wide, 51.1 px free; "Cancel 10"–"Cancel 20" 154.7 px, 43.7 px free; at 412x839 103.1 and 95.7 px free. "Cancel 1" is expected near "Cancel 2"; the next gate measures it under Roboto. **Local (laptop on AC, Windows fonts):** "Cancel 1" 145.4 px wide, 53.0 px free at 360x740 on chromium-android (old form 6.85 px), 68.0 px at 375x667 and 83.0 px at 390x844 on chromium and webkit-iphone; `phone-premove-cancel` and `phone-live-game` on chromium, webkit-iphone and chromium-android: 110 passed, 4 skipped, 0 failed. Unit 1,579 passed, 1 skipped; typecheck, lint, build ok. The font guard run locally with `GATE_FONTS=roboto` reads names through CDP (no Roboto on Windows, so it fails there, as expected).
 
 ## Open items from earlier phases
 

@@ -1245,9 +1245,10 @@ html.wc-resizing-board * {
   font-variant-numeric: tabular-nums;
 }
 
-/* A status chip (src/ui/components/status-chip.ts): "Thinking… · Cancel premove" in the premove green, its button a
+/* A status chip (src/ui/components/status-chip.ts): "Thinking… · Cancel 1" in the premove green, its button a
    full 44 px touch target. The header keeps the chip's height whether it shows or not, so nothing moves. Its widest
-   text, "Thinking… · Cancel premove" (191.6 px), leaves 21.8 px beside the eval pill on a 375 px phone. */
+   text, "Thinking… · Cancel 10" to "Cancel 20" (154.7 px in Android's Roboto), leaves 43.7 px beside the eval pill on
+   a 360 px phone (gate run 49542514514, where "Cancel premove" for one left only 8.2 px). */
 .wc-status-chip {
   display: flex;
   align-items: center;
