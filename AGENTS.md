@@ -32,7 +32,7 @@
   and may access lichess.org, www.chess.com, and api.chess.com. Network access is also allowed in dev-time
   scripts under scripts/ (e.g. dataset downloads). If your sandbox blocks a download, write the script and
   tell me the command to run. The gate's GitHub runners download npm packages, Playwright browsers and GitHub's
-  own actions; the tests themselves make no outside requests.
+  own actions, and Ubuntu's `fonts-roboto` package for the Android job; the tests themselves make no outside requests.
 - Ask me before: adding a dependency not named in the spec, deleting or weakening tests,
   changing the license, or doing anything destructive outside this repo.
 - legacy/index.html is the old 3D app. Use it as reference only (port the audio synth and
@@ -53,8 +53,9 @@ check) lives in the project skill .claude/skills/github-gate/SKILL.md.
 
 - A gate is one run of `gate.yml` (workflow_dispatch) for a named commit on main, started on my go. A push to main
   also runs static checks and unit tests; that run is not a gate.
-- After my go, and only for that gate, Claude Code may run `gh workflow run gate.yml`, `gh run list`, `gh run view`,
-  `gh run watch` and `gh run download` for that run, and `gh run cancel` for a run it started. Anything else on GitHub
+- After my go, and only for that gate, Claude Code may run `gh workflow run gate.yml`, `gh run list`, `gh run view`
+  and `gh run download` for that run, and `gh run cancel` for a run it started. It waits with a polling loop of
+  `gh run view` (every 2 minutes, at most 150 minutes, as in the github-gate skill). Anything else on GitHub
   (`gh run rerun`, changing the workflow on main, repository or Actions settings, secrets) needs asking first.
 - Standard GitHub-hosted runners only (`ubuntu-24.04`, `macos-26`: free for a public repo); never larger runners.
   The workflow has a read-only token and uses no secrets.

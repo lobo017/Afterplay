@@ -467,3 +467,47 @@ Differences from the brief, and why:
   618 GiB (906Ki / 617 GiB right after setup; 888Ki / 613 GiB before it, all other projects), the project itself about 4 GiB and 18Ki files after setup.
 - Across all five Juno e2e rounds (20 full runs) `phase5-review` "reviews the built-in sample game" never failed, so the ≥ 50 ms tasks seen on the
   laptop (98 ms, 57 ms) were most likely the laptop (memory pressure, power and display state), not the app.
+
+## Moved verbatim from PROGRESS.md on 2026-12-15
+
+Two blocks of docs/PROGRESS.md, moved here verbatim on 2026-12-15 from commit `22d5146` to keep that file short: the body of
+its "Automated checks on Juno" section (the heading and its "Replaced on 2026-12-14" line stay there) and the Phase 8
+follow-ups and Phase 9 result list.
+
+### Automated checks on Juno, body (moved 2026-12-15)
+
+Unit, e2e and perf runs and batch studies run on the university's SLURM cluster (Juno), in the pinned Playwright container: `hpc/` (see
+[hpc/README.md](../hpc/README.md)), rules in AGENTS.md, the full log (plan, setup attempts, every gate attempt with job IDs) in
+[phase-9](progress/phase-9.md). Jobs: `wc-unit` (typecheck, lint, format, build, unit), `wc-e2e`, `wc-e2e-repeat`, `wc-perf`, `wc-calibrate`,
+`wc-puzzles` (new `scripts/verify-puzzles.mjs`), `wc-summarize`; each has its own build, port and scratch folder and writes to
+`results/<job-id>/` outside the repo. **`wc-calibrate` and `wc-puzzles` are built but have not been run yet.**
+- **Closing gate, final (all on `cefe783`; each result's `meta.json` commit checked, `repo-changes.txt` empty):** wc-unit 505665 (592/592),
+  wc-e2e-repeat 505669 (4 of 4 runs 159/159, 12 min each), wc-perf 505673 (all four scripts passed). The `phase5-review` sample-game long-task check
+  never failed in any of the 20 Juno e2e runs: the earlier laptop failures were most likely the laptop.
+- The gate took five rounds and found real things: tests that raced the start-up hooks and the asynchronous save of a drill's result; a **phone
+  layout bug** (five key-moment chips need three rows, only two were reserved); a bug in my own save-before-show change (the endgame drill read
+  `playing` while its result waited for the save; now a `saving` state); and three tests that assumed what a time-limited Quick review finds (a
+  bot reply without a check, a Good move among the key moments, classes of a side). All fixed in the code or the test, no limit raised, nothing skipped.
+- **Results are saved before they are shown** (a phone app closed as a result appears must have stored it): the endgame trainer and the coordinate,
+  blindfold and guess drills wait for the save (at most 400 ms, `saveBeforeShow`); the puzzle trainer, played games (resign, draw, flag, rules) and
+  the stored game's review request the save first (IndexedDB still commits asynchronously). Not tried on a real phone.
+- `preact` removed (unused).
+
+### Phase 8 follow-ups and the Phase 9 result, in short
+
+1. **Bulk-import limit back to 50 ms.** The 75 ms task was the browser's first `AudioContext`, not the import (400 games:
+   biggest page step ~20 ms; 3000 games also clean).
+2. **Navigation sweep:** no regression from Phase 8. The failure on 2026-10-26 was machine state (battery, then a locked
+   session: with the display off a blank headless page runs at ~56 Hz). `perf:drag` passed every window in 4 of 4 full runs
+   on a quiet machine; it now measures a blank page first and aborts (exit 4) if the display is not at 60 Hz.
+3. **`endgame-data` stall:** not CPU slowness (80 s plugged in). The cause is now observed, not just suspected: a full e2e run
+   started at 23:15 froze at ~23:21 (session idle and locked, on AC, with a system-required power request held) and resumed at
+   10:08 the next morning, with even its own `timeout 2700` not firing. The whole process tree is frozen while the laptop sits
+   idle and locked. A system-required request does not prevent it; a long run needs the display held on too (done for the final
+   e2e run). The test also had real weak spots and now fails in seconds on a silent, dead or timed-out engine.
+4. **Phase 9 budgets** (all in [phase-9](progress/phase-9.md)): frame time p95 16.71–16.97 ms; input latency 0.6–1.4 ms;
+   idle 0 rAF; startup 95–490 ms (budget 1,500); 50 games: +0.2–0.3 MB (JIT code), DOM and listeners flat; review of an
+   81-ply game 17.4–17.9 s (budget ~30); main-thread time 1.4–3.1 ms per frame (120 Hz has 8.3).
+5. **Spec audit:** two **Partial**: *no task over 50 ms* (none in 16 flows; page load still has the browser's one-time audio
+   start, 60–340 ms, and a cold first layout, 35–89 ms, neither movable off the main thread) and *120 fps on high-refresh
+   screens* (no such display here; main-thread headroom measured). **Missing:** Phase 10 (optional). Everything else Done.
