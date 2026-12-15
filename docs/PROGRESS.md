@@ -154,9 +154,9 @@ build `c05c931e365e`. The site's only runtime network request, made only on that
 - **Release check from now on:** `check:hosted` also runs on `afterplay.fun` and `rohan.afterplay.fun`, not only on pages.dev (the zone's Browser Cache TTL had replaced `/sw.js`'s `no-cache`; now "Respect Existing Headers").
 - Full entry (plan, item logs, decisions), gates 10 and 11 and release 8: [audit-round-1](progress/audit-round-1.md).
 
-**The gate moves to GitHub Actions (plan approved 2026-12-14; built and pushed as `27a7834`, `83f8985`; the trial on `75d460e` does not yet reproduce gate 11, so the gate is not trusted yet).** Juno's account ends 2026-12-18. The repo is public, so GitHub's standard hosted runners are free (larger runners are never used). Full plan outside the repo: `~/.claude/plans/pasted-content-id-bfc4-plan-o-typed-seal-of-0069776f-e79c-47fa-89b8-cad27e2ac1bd.md`.
-- **Workflow** `.github/workflows/gate.yml`. A gate is a `workflow_dispatch` run started on the owner's go, with inputs `commit` (default: HEAD of main) and `iphone_runner` (`macos` by default, or `ubuntu` or `both`).
-  - Jobs: `resolve` (full SHA, which must be on main; the Playwright version), `static-unit`, e2e (chromium ×2 and webkit ×2 on ubuntu-24.04; webkit-iphone ×2 on macOS), `perf` (report-only, never in the verdict), and `report` (combined summary, trust checks, verdict PASS / FAIL / INCOMPLETE).
+**The gate moves to GitHub Actions (plan approved 2026-12-14; built and pushed as `27a7834`, `83f8985`; trial 1 on `75d460e` failed on the runner's fonts; with the ubuntu jobs in the Playwright image (`a36ca91`), trial 2 reproduces gate 11: **the GitHub gate is trusted from 2026-12-15**).** Juno's account ends 2026-12-18. The repo is public, so GitHub's standard hosted runners are free (larger runners are never used). Full plan outside the repo: `~/.claude/plans/pasted-content-id-bfc4-plan-o-typed-seal-of-0069776f-e79c-47fa-89b8-cad27e2ac1bd.md`.
+- **Workflow** `.github/workflows/gate.yml`. A gate is a `workflow_dispatch` run started on the owner's go, with inputs `commit` (default: HEAD of main) and `iphone_runner` (`both` by default, or `ubuntu`; since `a36ca91`, before that `macos` / `ubuntu` / `both`).
+  - Jobs: `resolve` (full SHA, which must be on main; the Playwright version), `static-unit` (plain ubuntu-24.04 runner), `e2e-ubuntu` (chromium, webkit and webkit-iphone ×2 each, in `mcr.microsoft.com/playwright:v<pw>-noble` with `<pw>` from the tested commit, as on Juno), `e2e-macos` (webkit-iphone ×2 on `macos-26`, **advisory**: reported under "macOS (advisory)", never in the verdict; a privacy problem there still fails the run), `perf` (in the same image, report-only, never in the verdict), and `report` (combined summary, trust checks, verdict PASS / FAIL / INCOMPLETE).
   - A push to main runs static + unit only. Docs-only pushes are ignored. That run is not a gate.
   - The tested commit is checked out in `app/`; the gate's own tooling (`scripts/ci/`) comes from the workflow's ref, in `gate/`. Older commits (the trial on `75d460e`) are therefore tested unchanged, and `playwright.config.ts` is not edited: reporters are set on the command line.
   - Trust checks replace `meta.json` and `repo-changes.txt`: each job records the commit it tested and fails if `git status --porcelain` is not empty at the end.
@@ -220,7 +220,42 @@ build `c05c931e365e`. The site's only runtime network request, made only on that
     | `perf:memory` | completed | 7.9 KB per game, +0.3 MB, listeners +0 | 7.1, +0.37, +0 |
 
   - **Tooling note:** the first background `gh run watch --exit-status` ended with exit 1 after about 19 min while the run was still going; a status loop (`gh run view --json status` every 2 min) replaced it.
-  - **Open (owner's decision):** run the ubuntu e2e jobs in the pinned Playwright image, as Juno did (job `container:`), then a second trial on `75d460e`. Then the macOS findings above.
+  - **Owner's decision (2026-12-15):** run the ubuntu e2e jobs and perf in the pinned Playwright image; make macOS advisory; wait by polling `gh run view` in place of `gh run watch`. Done in `a36ca91` (workflow, report, unit test, skill, README); push check 49474114021 on `a36ca91` passed.
+- **Trial 2, run 49474123052 on `75d460e` with `iphone_runner=both` (2026-12-15, 54 min wall clock, 302 runner-minutes of which 74 on macOS): PASS. The ubuntu jobs reproduce gate 11; the gate is trusted.**
+
+  | Job (ubuntu-24.04, playwright:v1.64.1-noble, Node v26.13.0) | Trial 2: passed / skipped / failed, test time | Gate 11 (Juno) |
+  | --- | --- | --- |
+  | unit (plain runner, Node v26.13.1) | 1,550 / 2 / 0, 50 s | 1,550 / 2 / 0 |
+  | chromium run 1 | 499 / 3 / 0, 27 min | 499 / 3 / 0 |
+  | chromium run 2 | 499 / 3 / 0, 24 min | 499 / 3 / 0 |
+  | webkit run 1 | 473 / 3 / 0, 32 min | 473 / 3 / 0 |
+  | webkit run 2 | 473 / 3 / 0, 33 min | 473 / 3 / 0 |
+  | webkit-iphone run 1 | 474 / 2 / 0, 39 min | 474 / 2 / 0 |
+  | webkit-iphone run 2 | 474 / 2 / 0, 52 min | 473 / 2 / 1 (known flake `phase8-insights:375`) |
+
+  - No failure in any gating job, so nothing to explain. The five text-wrapping failures of trial 1 are gone inside the image: **the cause was the runner's fonts** (trial 1 ran on the bare ubuntu-24.04 image), not the app. The one-off `phase6b-play.spec.ts:198` timeout of trial 1 did not recur.
+  - Static checks ok. Trust: all 10 jobs tested `75d460e779`, repo unchanged. Privacy guard 0 problems in every job and phase (checkout, dist, artifacts).
+  - **macOS (advisory), `macos-26` image 20261207, arm64, Node v26.15.0:** run 1 470 / 2 / 4 (35 min), run 2 468 / 2 / 6 (35 min); totals 476 as on ubuntu. All four trial-1 findings repeat:
+    - `phase11-drag-accuracy.spec.ts:166` in both runs again (run 2: expected 37, got 329).
+    - `phase11-story-open.spec.ts:366` at 375x667 in both runs again.
+    - `phase8-a11y.spec.ts:92` in both runs again.
+    - `phase11-overlays.spec.ts:397` more often than in trial 1: run 1 at 390x844, run 2 at 375x667 and 390x844 (trial 1: once, at 844x390).
+    - New, run 2 only: `phase5b-games.spec.ts:203` (Analyze on Standard, then the saved review on open): 1 non-live engine analysis request on opening a game with a saved review, 0 expected (line 260).
+  - **Perf (report-only; GitHub ubuntu-24.04 runner, 4 vCPU, in playwright:v1.64.1-noble; Juno 581395 for orientation only):** all four scripts completed with exit code 0 (in trial 1, on the bare runner, `perf:drag` exited 1).
+
+    | Script | This run | Juno 581395 |
+    | --- | --- | --- |
+    | `perf:drag` | blank page 16.7 / 16.7 ms; start-up 145 ms; p99 16.67 ms in 3 of 4 windows, analysis drag p99 33.33 ms with 8 dropped frames and 0 long tasks; main thread 1.1–4.8 ms per frame | p99 16.67 in all 4, 0 dropped; start-up 241 ms; 1.1–1.4 ms |
+    | `perf:review` | 17.2–18.4 s (depth 14.5–17.1) | 17.0–17.1 s (depth 17.1–17.8) |
+    | `perf:tasks` | 0 tasks of 50 ms or more | 0 |
+    | `perf:memory` | 2.1 KB per game, −0.01 MB heap, listeners +0 | 7.1 KB, +0.37 MB, +0 |
+
+**Audit round 2 (not started): macOS WebKit findings from the GitHub gate trials.** Not fixed yet; in this order:
+- (a) `phase11-drag-accuracy.spec.ts:166` on macOS WebKit, first: a resize or a scroll during a drag should re-measure the board; on macOS the piece lands far off (expected 37; got −692, 621, 329). Failed in both runs of both trials. The owner felt drag bugginess on a real iPhone.
+- (b) `phase11-story-open.spec.ts:366`: a Story "open this game" button wraps to two lines (52 px, limit 48) at 375 px with SF Pro (both runs of both trials; 390 px passes). Plausibly real on an iPhone SE-size screen.
+- (c) `phase8-a11y.spec.ts:92`: keyboard only, 4 Tab stops where more than 12 are expected (both runs of both trials). Suspected cause: macOS WebKit's default Tab setting (Tab moves only between form fields). To prove with a minimal page before any test change.
+- (d) `phase11-overlays.spec.ts:397`: the formulas popup's close button moved 1 px while the content scrolled (limit 0.5); seen once in trial 1, three times in trial 2.
+- Also seen (trial 2, once): `phase5b-games.spec.ts:203`, a non-live engine request on opening a game with a saved review. Intermittent; not on the owner's list yet.
 
 ## Open items from earlier phases
 
