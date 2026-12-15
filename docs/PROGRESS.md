@@ -190,11 +190,36 @@ build `c05c931e365e`. The site's only runtime network request, made only on that
   - webkit-iphone run 1: `phase3-premoves.spec.ts:337` (known flake, passed in run 2) and `phase3.spec.ts:353` (NEW: the human-like delay measured 563 ms against at least 700; passed in run 2; watched in item 6 (d)).
   - Premove chip at 360x740 on chromium-android: 12.0 px free with 1 queued, but in the 110.25 px font, not Roboto. The only reading under real Roboto is gate run 49542514514: "Thinking… · Cancel premove" 190.2 px wide, **8.2 px free** (limit 8).
   - **Perf (report-only; GitHub ubuntu-24.04 runner in playwright:v1.64.1-noble):** `perf:review` ended with exit code 1 (one live round-1 4-thread run had a 54 ms long task); review 17.4–18.6 s (Juno 17.0–17.1); drag p95 16.67 ms, analysis drag p99 33.34 ms with 9 dropped frames, 0 long tasks; start-up 170 ms; 0 tasks of 50 ms or more; memory 6.3 KB per game, +0.26 MB, listeners +0.
-- **Fix ("Round 2 item 1: Roboto by name, chip count form"; owner's rules, 2026-12-15).**
+- **Fix ("Round 2 item 1: Roboto by name, chip count form", `deafbbf`; owner's rules, 2026-12-15).**
   - `scripts/ci/fonts-android.conf`: the system setup, then aliases `sans-serif` and `system-ui` → prefer Roboto (`binding="strong"`), and Roboto prepended where a request names Arial or Helvetica first (`qual="first"`; real Android maps both to Roboto). The unit test checks exactly these four rules.
   - The font guard checks names, not widths: through CDP (`CSS.getPlatformFontsForNode`) the app font, `system-ui`, `sans-serif` and Roboto must report `familyName` Roboto, and `serif` must not (annotation "font names"). The DejaVu comparison is gone.
   - Premove chip: the count form for every N while the bot thinks. "Thinking… · Cancel 1" (old "Thinking… · Cancel premove"); the button's name "Cancel 1 premove" (old "Cancel premove", also beside the banner); 2 and up unchanged ("Cancel N", name "Cancel N premoves"). Exact texts changed in `phone-premove-cancel.spec.ts` (`:178`, `:185`, `:217-219`, `:325`, `:350`, `:374`: old `'Thinking… · Cancel premove'` / `'Cancel premove'`, new `'Thinking… · Cancel 1'` / `'Cancel 1 premove'`) and `phone-live-game.spec.ts:372` (old `toHaveText('Cancel premove')`, new `toHaveText('Cancel 1')`). The 8 px limit is unchanged.
-  - **Widths under Roboto (gate run 49542514514):** at 360x740 "Cancel 2"–"Cancel 9" 147.4 px wide, 51.1 px free; "Cancel 10"–"Cancel 20" 154.7 px, 43.7 px free; at 412x839 103.1 and 95.7 px free. "Cancel 1" is expected near "Cancel 2"; the next gate measures it under Roboto. **Local (laptop on AC, Windows fonts):** "Cancel 1" 145.4 px wide, 53.0 px free at 360x740 on chromium-android (old form 6.85 px), 68.0 px at 375x667 and 83.0 px at 390x844 on chromium and webkit-iphone; `phone-premove-cancel` and `phone-live-game` on chromium, webkit-iphone and chromium-android: 110 passed, 4 skipped, 0 failed. Unit 1,579 passed, 1 skipped; typecheck, lint, build ok. The font guard run locally with `GATE_FONTS=roboto` reads names through CDP (no Roboto on Windows, so it fails there, as expected).
+  - **Widths under Roboto (gate run 49542514514):** at 360x740 "Cancel 2"–"Cancel 9" 147.4 px wide, 51.1 px free; "Cancel 10"–"Cancel 20" 154.7 px, 43.7 px free; at 412x839 103.1 and 95.7 px free. "Cancel 1" measured in gate run 49580403073 (below): 147.4 px wide, 51.1 px free at 360x740. **Local (laptop on AC, Windows fonts):** "Cancel 1" 145.4 px wide, 53.0 px free at 360x740 on chromium-android (old form 6.85 px), 68.0 px at 375x667 and 83.0 px at 390x844 on chromium and webkit-iphone; `phone-premove-cancel` and `phone-live-game` on chromium, webkit-iphone and chromium-android: 110 passed, 4 skipped, 0 failed. Unit 1,579 passed, 1 skipped; typecheck, lint, build ok. The font guard run locally with `GATE_FONTS=roboto` reads names through CDP (no Roboto on Windows, so it fails there, as expected).
+
+- **Gate run 49580403073 on `deafbbf` (`iphone_runner=ubuntu`, 2026-12-15; owner's go): PASS, no failures, no flakes. Item 1 is done.** Trust and privacy clean in all 10 jobs (commit `deafbbfe52` tested as requested, repo unchanged, privacy guard ok in checkout, dist and artifacts). Push check 49579646536 before it passed (unit 1,578 / 2 skipped).
+
+  | Job (ubuntu-24.04, playwright:v1.64.1-noble) | Passed / skipped / failed | Test time |
+  | --- | --- | --- |
+  | unit | 1,578 / 2 / 0 | 46 s |
+  | chromium run 1 | 499 / 3 / 0 | 26 min |
+  | chromium run 2 | 499 / 3 / 0 | 25 min |
+  | webkit run 1 | 473 / 3 / 0 | 32 min |
+  | webkit run 2 | 473 / 3 / 0 | 33 min |
+  | webkit-iphone run 1 | 474 / 2 / 0 | 39 min |
+  | webkit-iphone run 2 | 474 / 2 / 0 | 39 min |
+  | chromium-android run 1 | 164 / 2 / 0 | 6 min |
+  | chromium-android run 2 | 164 / 2 / 0 | 6 min |
+
+  - **The font guard ran and passed in both Android runs.** Font names (`CSS.getPlatformFontsForNode`), the same in both: the app font (`system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif`) Roboto, `system-ui` Roboto, `sans-serif` Roboto, Roboto Roboto, `serif` Liberation Serif.
+  - **Premove chip under Roboto (both runs the same):**
+
+    | Queued | Width | Free at 360x740 | Free at 412x839 |
+    | --- | --- | --- | --- |
+    | 1 ("Cancel 1") | 147.4 px | 51.1 px (old "Cancel premove": 8.2 px) | 103.1 px |
+    | 2–9 | 147.4 px | 51.1 px | 103.1 px |
+    | 10–20 | 154.7 px | 43.7 px | 95.7 px |
+
+  - **Perf (report-only; GitHub ubuntu-24.04 runner in playwright:v1.64.1-noble; Juno 581395 for orientation only):** `perf:drag` ended with exit code 1: analysis drag (MultiPV 5, ghosts) p95 / p99 33.33 / 33.34 ms, 15 dropped frames, 0 long tasks (Juno 16.67, 0; 9 dropped in the previous run); the other drag windows p95 16.67 ms, 0 dropped; start-up 135 ms. Review 17.2–18.3 s (Juno 17.0–17.1); 0 tasks of 50 ms or more; memory 8.3 KB per game, +0.36 MB, listeners +0.
 
 ## Open items from earlier phases
 
