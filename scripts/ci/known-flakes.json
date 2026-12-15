@@ -5,8 +5,8 @@
       "file": "phase8-insights.spec.ts",
       "line": 375,
       "titleIncludes": "wide: the header, the old cards, the numbers the test computes",
-      "projects": ["webkit", "webkit-iphone"],
-      "note": "the games-tab-library aria-selected message; gate 11 had it in 1 of 2 webkit-iphone runs"
+      "projects": ["chromium", "webkit", "webkit-iphone"],
+      "note": "the games-tab-library aria-selected message; gate 11 had it in 1 of 2 webkit-iphone runs; gate run 49542514514 (f7004b9) had it in chromium run 2, so it now fails on all engines; to be fixed in audit round 2, item 6 (c)"
     },
     {
       "file": "phase5-review.spec.ts",

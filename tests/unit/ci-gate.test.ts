@@ -559,16 +559,20 @@ describe('gate workflow file', () => {
     expect(WORKFLOW.match(/apt-get install/g)).toHaveLength(1);
   });
 
-  it('has a fontconfig file that puts Roboto first for system-ui and sans-serif, on top of the system setup', () => {
+  it('has a fontconfig file that puts Roboto first only where system-ui or sans-serif is asked for first', () => {
     const conf = fs.readFileSync('scripts/ci/fonts-android.conf', 'utf8');
     expect(conf).toMatch(/<include ignore_missing="no">\/etc\/fonts\/fonts\.conf<\/include>/);
-    for (const family of ['system-ui', 'sans-serif']) {
-      expect(conf).toMatch(
-        new RegExp(
-          `<test qual="any" name="family"><string>${family}</string></test>\\s*<edit name="family" mode="prepend_first" binding="strong"><string>Roboto</string></edit>`,
-        ),
-      );
+    const rules = [...conf.matchAll(/<match target="pattern">([\s\S]*?)<\/match>/g)].map((m) => m[1] ?? '');
+    expect(rules).toHaveLength(2);
+    for (const [i, family] of ['system-ui', 'sans-serif'].entries()) {
+      // qual="first": a request that names another family first ('DejaVu Sans') keeps it, although fontconfig appends
+      // sans-serif to every request (with qual="any" every family became Roboto: gate run 49542514514)
+      const rule =
+        `<test qual="first" name="family"><string>${family}</string></test>` +
+        '<edit name="family" mode="prepend_first" binding="strong"><string>Roboto</string></edit>';
+      expect(rules[i]?.replace(/\s+/g, '')).toBe(rule.replace(/\s+/g, ''));
     }
+    expect(conf.replace(/<!--[\s\S]*?-->/g, '')).not.toMatch(/qual="any"|<alias/);
   });
 
   it('makes the macOS jobs advisory: on by default, never failing the run', () => {
