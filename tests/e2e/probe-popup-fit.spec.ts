@@ -175,12 +175,10 @@ test.describe('probe: popup fit', () => {
           xMovedSettled: settled.closeY - opened.closeY,
         };
         console.log(`PROBE ${JSON.stringify(record)}`);
-        await test
-          .info()
-          .attach(`pass-${pass}-${where}.json`, {
-            body: JSON.stringify(record, null, 2),
-            contentType: 'application/json',
-          });
+        await test.info().attach(`pass-${pass}-${where}.json`, {
+          body: JSON.stringify(record, null, 2),
+          contentType: 'application/json',
+        });
         await press(page, 'review-formulas-close');
         await expect(page.getByTestId('review-formulas-tooltip')).toBeHidden();
         if (!touch()) await page.mouse.move(2, 2);
