@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { expect, test, type Page } from '@playwright/test';
+import { tabKeyForBrowser } from './helpers/tab-stops';
 
 // Phase 8: accessibility. Moves are announced through one live region, every board can be played
 // from the keyboard, nothing traps focus, and classifications carry an icon and a label.
@@ -91,14 +92,20 @@ test.describe('Phase 8 — accessibility', () => {
 
   test('keyboard only: the four destinations, Settings and the Games list open and close without a trap', async ({
     page,
+    browser,
+    browserName,
   }) => {
     await page.setViewportSize({ width: 1440, height: 900 });
     await page.goto('/');
     await expect(page.getByTestId('play-layout')).toBeVisible();
-    // Tab through the Play screen: focus always moves on, and comes back round
+    // Tab through the Play screen: focus always moves on, and comes back round. macOS WebKit's default moves Tab only
+    // between form fields (4 stops on this screen; Option+Tab reaches 32: probe run 49687569073), so there, and only
+    // when a minimal page in the same browser shows that setting, the walk uses Option+Tab. Everywhere else: Tab.
+    const tabKey = await tabKeyForBrowser(browser, browserName);
+    test.info().annotations.push({ type: 'tab key', description: tabKey });
     const seen = new Set<string>();
     for (let i = 0; i < 60; i++) {
-      await page.keyboard.press('Tab');
+      await page.keyboard.press(tabKey);
       const id = await page.evaluate(() => {
         const el = document.activeElement as HTMLElement | null;
         return el ? `${el.tagName}:${el.getAttribute('data-testid') ?? el.id ?? el.textContent?.slice(0, 20)}` : 'none';
