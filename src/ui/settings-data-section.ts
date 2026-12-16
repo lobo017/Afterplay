@@ -11,6 +11,7 @@ import {
   restoreProgressText,
   restoreResultText,
 } from './restore-text';
+import { LayerSlot } from './back-stack';
 import type { SettingsPanel } from './settings-panel';
 import { PREFERENCES_SETTING_KEY, parsePreferences, type PreferencesSnapshot } from './settings-persistence';
 
@@ -125,6 +126,15 @@ export function mountDataSection(options: DataSectionOptions): DataSection {
   const confirmText = q<HTMLElement>('backup-confirm-text');
   const fileInput = q<HTMLInputElement>('backup-file-input');
   let pending: File | null = null;
+  // The restore confirm holds a history entry while open: back means Cancel (ui/back-stack.ts)
+  const setConfirmShown = (shown: boolean): void => {
+    confirm.hidden = !shown;
+    confirmLayer.sync(shown);
+  };
+  const confirmLayer = new LayerSlot('backup-confirm', () => {
+    pending = null;
+    setConfirmShown(false);
+  });
 
   const say = (text: string, tone: 'ok' | 'bad' | '' = ''): void => {
     status.textContent = text;
@@ -158,7 +168,7 @@ export function mountDataSection(options: DataSectionOptions): DataSection {
     const file = fileInput.files?.[0];
     if (!file) return;
     pending = null;
-    confirm.hidden = true;
+    setConfirmShown(false);
     say('Checking the backup…');
     void options.restoreClient
       .inspect(file)
@@ -167,13 +177,13 @@ export function mountDataSection(options: DataSectionOptions): DataSection {
         // (the worker formatted the date: the page's first Intl call would be a long task on this click)
         const when = s.exportedOn ? ` from ${s.exportedOn}` : '';
         confirmText.textContent = restoreConfirmText(s, when);
-        confirm.hidden = false;
+        setConfirmShown(true);
         say('');
         q<HTMLButtonElement>('btn-backup-cancel').focus();
       })
       .catch((err: unknown) => {
         pending = null;
-        confirm.hidden = true;
+        setConfirmShown(false);
         // A refusal is worded for the person; anything else (the worker could not start) is a failure, and says so
         say(err instanceof BackupRefusedError ? err.message : restoreFailedText(err), 'bad');
       })
@@ -183,7 +193,7 @@ export function mountDataSection(options: DataSectionOptions): DataSection {
   });
   q<HTMLButtonElement>('btn-backup-cancel').addEventListener('click', () => {
     pending = null;
-    confirm.hidden = true;
+    setConfirmShown(false);
     q<HTMLButtonElement>('btn-backup-restore').focus();
   });
   // --- Chess.com sync ---
@@ -239,7 +249,7 @@ export function mountDataSection(options: DataSectionOptions): DataSection {
     const file = pending;
     if (!file) return;
     pending = null;
-    confirm.hidden = true;
+    setConfirmShown(false);
     q<HTMLButtonElement>('btn-backup-restore').focus();
     void (async () => {
       // Two stages, because they fail differently: before the database changed (nothing was changed), and after it (the

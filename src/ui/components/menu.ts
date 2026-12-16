@@ -1,3 +1,4 @@
+import { LayerSlot } from '../back-stack';
 import { icon, type IconName } from './icons';
 import { closeButton, fitPopup, watchFit } from './popup';
 
@@ -21,6 +22,8 @@ export class Menu {
   private readonly popover: HTMLElement;
   private readonly itemEls = new Map<string, HTMLButtonElement>();
   private stopFit: (() => void) | null = null;
+  /** Its history entry while open: back closes it (ui/back-stack.ts). */
+  private readonly backLayer: LayerSlot;
 
   constructor(
     host: HTMLElement,
@@ -88,6 +91,7 @@ export class Menu {
     wrap.append(this.button, this.popover);
     host.appendChild(wrap);
 
+    this.backLayer = new LayerSlot(opts.testId, () => this.close(true));
     this.button.addEventListener('click', () => (this.isOpen() ? this.close(true) : this.open()));
     this.popover.addEventListener('keydown', this.handleKeyDown);
   }
@@ -113,6 +117,7 @@ export class Menu {
     this.stopFit?.();
     this.stopFit = watchFit(this.popover);
     this.enabledItems()[0]?.focus({ preventScroll: true });
+    this.backLayer.sync(true);
     // Close on the next outside press
     setTimeout(() => document.addEventListener('pointerdown', this.handleOutside, true), 0);
   }
@@ -124,6 +129,7 @@ export class Menu {
     document.removeEventListener('pointerdown', this.handleOutside, true);
     this.stopFit?.();
     this.stopFit = null;
+    this.backLayer.sync(false);
     if (returnFocus) this.button.focus();
   }
 
@@ -157,6 +163,7 @@ export class Menu {
   public destroy(): void {
     document.removeEventListener('pointerdown', this.handleOutside, true);
     this.stopFit?.();
+    this.backLayer.sync(false);
   }
 
   public getItems(): readonly MenuItem[] {

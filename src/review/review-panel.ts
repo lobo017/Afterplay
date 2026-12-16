@@ -57,6 +57,7 @@ import {
 
 /** Icon and label for each class: the tree, the card and the counts all use these. */
 import { icon } from '../ui/components/icons';
+import { LayerSlot } from '../ui/back-stack';
 import { Menu } from '../ui/components/menu';
 import { closeButtonHtml, fitPopup, watchFit } from '../ui/components/popup';
 import { tapWord, tapWordLower } from '../ui/pointer-words';
@@ -269,6 +270,8 @@ export class ReviewPanel {
   private perspective: ReviewPerspective = 'both';
   /** The tooltip opened by a tap, click or Enter (hover and keyboard focus show them too). */
   private openTip: 'formulas' | 'status' | null = null;
+  /** An open tooltip's history entry: back closes it (ui/back-stack.ts). One entry for either tooltip. */
+  private readonly tipLayer = new LayerSlot('review-tip', () => this.setTip(null));
   /** Stops re-fitting the open tooltip when the screen turns. */
   private stopTipFit: (() => void) | null = null;
   /** The status line's details, shown in its tooltip ('' while there are none). */
@@ -735,6 +738,7 @@ export class ReviewPanel {
 
   private setTip(tip: 'formulas' | 'status' | null): void {
     this.openTip = tip;
+    this.tipLayer.sync(tip !== null);
     this.stopTipFit?.();
     this.stopTipFit = null;
     if (tip) this.root.setAttribute('data-tip-open', tip);

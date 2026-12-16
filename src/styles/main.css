@@ -7171,6 +7171,15 @@ label.wc-setting-row {
   margin-top: 0.4rem;
 }
 
+/* "Your game is saved · press back again to leave": a short note in the update bar's place that goes by itself */
+/* "Your game is saved · press back again to leave": over the game, so opaque (the panel colour at full strength) */
+.wc-back-notice {
+  justify-content: center;
+  text-align: center;
+  pointer-events: none;
+  background: rgb(15, 18, 26);
+}
+
 /* A message that waits for OK (a set-up link that could not be loaded): above the update bar's place */
 .wc-notice {
   bottom: auto;

@@ -25,6 +25,7 @@ import { boardFeel, resolveDropSquare, squareAtClientPoint, type BoardFeel } fro
 import { attachBoardResizeHandle } from './board-size';
 import { getPieceSvgMarkup } from './piece-sets';
 import { BOARD_THEMES, DEFAULT_BOARD_THEME, DEFAULT_PIECE_SET, type BoardThemeId, type PieceSetId } from './themes';
+import { LayerSlot } from '../ui/back-stack';
 
 export interface PremoveInput {
   from: Square;
@@ -460,6 +461,12 @@ export class BoardRenderer {
   private dragState: ActiveDragState | null = null;
   private rightDragStart: Square | null = null;
   private pendingPromotion: PendingPromotionState | null = null;
+  /**
+   * The promotion picker and the confirm-move bar each hold a history entry while open: back cancels them
+   * (ui/back-stack.ts). Each is popped before the move it leads to is made, so a guard the move pushes goes on top.
+   */
+  private readonly promotionLayer = new LayerSlot('promotion', () => this.cancelPromotionPicker());
+  private readonly confirmMoveLayer = new LayerSlot('confirm-move', () => this.cancelPendingConfirmMove());
   private pendingConfirm: PendingConfirmState | null = null;
   private cachedBoardRect: DOMRect | null = null;
   /** The animation frame that clears the cached rect while a drag is active (null when none is scheduled). */
@@ -1818,6 +1825,7 @@ export class BoardRenderer {
       ${closeButtonHtml('promotion-close', 'Close', `wc-promotion-close${isTopEdge && coords.col === 7 ? ' wc-promotion-close-beside' : ''}`)}
     `;
     this.promotionBackdropEl.hidden = false;
+    this.promotionLayer.sync(true);
     this.syncOverlay();
   }
 
@@ -1827,6 +1835,7 @@ export class BoardRenderer {
     this.pendingPromotion = null;
     this.promotionBackdropEl.hidden = true;
     this.promotionBackdropEl.innerHTML = '';
+    this.promotionLayer.sync(false);
 
     this.finalizeMoveOrPremove(
       { from: pending.from, to: pending.to, promotion: piece },
@@ -1842,6 +1851,7 @@ export class BoardRenderer {
     this.pendingPromotion = null;
     this.promotionBackdropEl.hidden = true;
     this.promotionBackdropEl.innerHTML = '';
+    this.promotionLayer.sync(false);
 
     // Ensure the pawn element is cleanly resting at its origin square
     const el = this.pieceElements.get(fromSq);
@@ -1899,6 +1909,7 @@ export class BoardRenderer {
       }?`;
     }
     this.confirmBarEl.hidden = false;
+    this.confirmMoveLayer.sync(true);
     this.syncOverlay();
   }
 
@@ -1907,6 +1918,7 @@ export class BoardRenderer {
     if (!pending) return;
     this.pendingConfirm = null;
     this.confirmBarEl.hidden = true;
+    this.confirmMoveLayer.sync(false);
 
     const targetEl = this.pieceElements.get(pending.to);
     if (targetEl) {
@@ -1929,6 +1941,7 @@ export class BoardRenderer {
     this.dropGlide = null;
     this.pendingConfirm = null;
     this.confirmBarEl.hidden = true;
+    this.confirmMoveLayer.sync(false);
 
     const fromEl = this.pieceElements.get(pending.from);
     if (fromEl) {
@@ -2378,6 +2391,8 @@ export class BoardRenderer {
   }
 
   public destroy(): void {
+    this.promotionLayer.sync(false);
+    this.confirmMoveLayer.sync(false);
     this.boardEl.removeEventListener('pointerdown', this.handlePointerDown);
     this.boardEl.removeEventListener('keydown', this.handleBoardKeyDown);
     this.boardEl.removeEventListener('focus', this.handleBoardFocus);

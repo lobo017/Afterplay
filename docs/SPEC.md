@@ -517,7 +517,8 @@ Chess.com's branding, icon designs, or assets.
      0.2 squares, 0.8 squares, 170 ms). (First built in the dev overlay for tuning.)
    - **Drop rule:** if the pointer is over a legal square, the piece lands there; the drop
      tolerance applies only when the pointer is over an illegal square (or just off the
-     board) near a legal one. For a touch drag, "the pointer" is where the piece is drawn.
+     board) near a legal one. A touch drag drops on the square under the finger; the piece
+     is drawn `touchOffset` above it.
    - **Lift on press:** pressing a piece lifts it at once; the drag threshold only decides
      click vs drag.
    - Must keep every existing input behavior and test: premove queue, drag cancel,

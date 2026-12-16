@@ -127,7 +127,8 @@ import { playKey } from './capture/game-id';
 import { mountGamesSettings } from './ui/settings-games-section';
 import { mountProfileSection } from './ui/settings-profile-section';
 import { WelcomeSheet } from './ui/welcome-sheet';
-import { mountNotice } from './ui/notice';
+import { mountBackNotice, mountNotice } from './ui/notice';
+import { initBackStack, type BackStack, type LevelHandle } from './ui/back-stack';
 import { startSlugFromPath, type Preset } from './preset/preset';
 import { DEFAULT_APP_NAME, ProfileStore, welcomeWithAppName, type Profile } from './preset/profile';
 import {
@@ -145,6 +146,8 @@ import { applyAppIdentity } from './preset/app-identity';
 
 /** The four destinations. Review holds the analysis board; Train holds Today and the puzzles. */
 export type AppWorkspaceMode = 'play' | 'train' | 'review' | 'games';
+/** A destination change's history step (the back gesture): a tab in the bar, a sub-screen, or none. */
+export type ModeNav = 'tab' | 'sub' | 'none';
 
 /** Where Train is: its hub (what's due, and the trainers) or a trainer's session. */
 export type TrainView = 'hub' | 'session';
@@ -406,7 +409,7 @@ export function mountAppShell(container: HTMLElement): {
   env: AppShellEnvironment;
   playController: PlayController;
   analysisController: AnalysisController;
-  setMode: (mode: AppWorkspaceMode, copyPlayGame?: boolean) => void;
+  setMode: (mode: AppWorkspaceMode, copyPlayGame?: boolean, nav?: ModeNav) => void;
 } {
   const env = detectEnvironment();
   preventIosFocusZoom();
@@ -445,6 +448,16 @@ export function mountAppShell(container: HTMLElement): {
   `;
 
   const shellEl = container.querySelector('.wc-shell') as HTMLElement;
+  // The phone's back gesture (ui/back-stack.ts): started before any sheet, menu or notice can open
+  const backStack: BackStack | null = typeof window !== 'undefined' ? initBackStack(window) : null;
+  if (backStack) {
+    window.__wizardChessBack = {
+      keys: () => backStack.keys(),
+      kinds: () => backStack.kinds(),
+      settled: () => backStack.settled(),
+    };
+  }
+  const backNotice = mountBackNotice(shellEl);
   const devOverlay = new DevOverlayController(shellEl);
   const installGuide = new InstallGuide(shellEl);
   const settings = new SettingsPanel({
@@ -631,6 +644,12 @@ export function mountAppShell(container: HTMLElement): {
         .catch(() => undefined);
     },
     liveGameStorage: liveStore,
+    // The back guard (back on the start screen while a game runs says it is saved): pushed only from the player's own
+    // tap or click that makes the game run, never from a restore, a timer or after an await
+    onUserStartsRunning: () => guardRunningGame(),
+    onRunningStops: () => {
+      if (!playController.isGameRunning()) backStack?.setGuard(false);
+    },
   });
   if (keptGame?.kind === 'live' && !playController.restoreLiveGame(keptGame) && liveStore) clearLiveGame(liveStore);
   // A game paused (restored, or on a hidden page) is saved, so only a running one holds back an update; before an
@@ -1007,6 +1026,11 @@ export function mountAppShell(container: HTMLElement): {
   };
 
   const showTrainView = (view: TrainView, kind: TrainerKind | null = null): void => {
+    // Back to the hub from the UI ("‹ Train", the Train tab again): the session's entry goes
+    if (view === 'hub') {
+      trainSessionLevel?.closedByUi();
+      trainSessionLevel = null;
+    }
     trainView = view;
     trainSession = view === 'session' ? kind : null;
     trainHubEl.hidden = view !== 'hub';
@@ -1020,7 +1044,71 @@ export function mountAppShell(container: HTMLElement): {
     }
   };
 
-  const setMode = (mode: AppWorkspaceMode, copyPlayGame = false): void => {
+  // --- The back gesture's screens (ui/back-stack.ts) ---------------------------------------------------------------
+  // The screen the app opened on is the start entry: back from any other tab comes here, and only here does back
+  // leave. Tabs are flat (one entry above the start, replaced from tab to tab); a sub-screen (a game opened into Review,
+  // a Train session, Review from Play) adds an entry on top of its screen, and back from it returns to that screen.
+  let startMode: AppWorkspaceMode = 'play';
+  let trainSessionLevel: LevelHandle | null = null;
+  interface ScreenSnapshot {
+    mode: AppWorkspaceMode;
+    trainView: TrainView;
+    trainSession: TrainerKind | null;
+    /** The page's scroll (the history's own restoring is off: ui/back-stack.ts). */
+    scrollY: number;
+  }
+  const snapshotScreen = (): ScreenSnapshot => ({
+    mode: currentMode,
+    trainView,
+    trainSession,
+    scrollY: window.scrollY,
+  });
+  /** Back to a screen as it was: the same tab, Train view and scroll (Play keeps its own rule: the top on a phone). */
+  const restoreScreen = (snap: ScreenSnapshot): void => {
+    setMode(snap.mode, false, 'none');
+    if (snap.mode === 'train' && (trainView !== snap.trainView || trainSession !== snap.trainSession)) {
+      showTrainView(snap.trainView, snap.trainSession);
+    }
+    if (snap.mode !== 'play') window.scrollTo({ top: snap.scrollY, behavior: 'instant' });
+  };
+  /** The address of a screen: the path and query stay (a first-run link keeps its own), the hash names the screen. */
+  const screenUrl = (mode: AppWorkspaceMode): string => `${window.location.pathname}${window.location.search}#${mode}`;
+  /** The history step for a move to `mode`, before the screen changes (so a tap's push happens inside the tap). */
+  const recordModeChange = (mode: AppWorkspaceMode, how: 'tab' | 'sub'): LevelHandle | null => {
+    if (!backStack) return null;
+    if (how === 'sub') {
+      const from = snapshotScreen();
+      return backStack.push('screen', `screen-${mode}`, { url: screenUrl(mode), onBack: () => restoreScreen(from) });
+    }
+    if (mode === startMode) {
+      backStack.popTo(0);
+      return null;
+    }
+    const tab = { url: screenUrl(mode), onBack: () => setMode(startMode, false, 'none') };
+    const bottom = backStack.levelKind(0);
+    // The tab's entry takes the place of the one tab above the start, or of the guard (leaving Play removes it)
+    if (bottom === 'guard' || bottom === 'filler' || backStack.keys()[0]?.startsWith('tab#')) {
+      backStack.popTo(1);
+      return backStack.replaceTop('screen', 'tab', tab);
+    }
+    backStack.popTo(0);
+    return backStack.push('screen', 'tab', tab);
+  };
+  /** A running game on the start screen gets the guard: the first back then says it is saved instead of leaving. */
+  const guardRunningGame = (): void => {
+    if (!backStack || currentMode !== startMode) return;
+    if (!backStack.keys().every((key) => key.startsWith('guard#'))) return;
+    backStack.setGuard(true, () => {
+      backNotice.show('Your game is saved · press back again to leave');
+      playController.saveNow();
+    });
+  };
+
+  /**
+   * Shows a destination. `nav` is its history step: 'tab' (the bar: flat), 'sub' (from inside a screen: an entry on
+   * top, so back returns; Play is always a tab), 'none' (start-up, back itself, a #link the browser already added).
+   */
+  const setMode = (mode: AppWorkspaceMode, copyPlayGame = false, nav: ModeNav = 'sub'): void => {
     if (copyPlayGame) {
       const playTree = playController.getGameTree();
       if (playTree.root.children.length > 0 || playTree.root.fen !== DEFAULT_POSITION) {
@@ -1030,6 +1118,8 @@ export function mountAppShell(container: HTMLElement): {
     if (currentMode === mode) {
       return;
     }
+    if (nav !== 'none') recordModeChange(mode, nav === 'tab' || mode === 'play' ? 'tab' : 'sub');
+    backNotice.hide();
     currentMode = mode;
     shellEl.setAttribute('data-mode', mode);
     if (mode !== 'train') suspendTrainers();
@@ -1073,6 +1163,27 @@ export function mountAppShell(container: HTMLElement): {
     }
   };
 
+  /** The entry of a Train session about to open, pushed inside the tap that opens it. */
+  const pushTrainSessionEntry = (): void => {
+    if (!backStack || trainSessionLevel?.isOpen()) return;
+    const from = snapshotScreen();
+    trainSessionLevel = backStack.push('screen', 'train-session', {
+      url: screenUrl('train'),
+      onBack: () => restoreScreen(from),
+    });
+  };
+  /** A Train session over what is on screen (the hub, or Games › Insights): one entry, and back returns there. */
+  const enterTrainSession = (kind: TrainerKind): void => {
+    const already = currentMode === 'train' && trainView === 'session' && trainSession === kind;
+    if (!already && !(trainView === 'hub' && trainSessionLevel?.isOpen())) {
+      // (a session switched for another: its own entry)
+      if (trainView === 'session') trainSessionLevel = null;
+      pushTrainSessionEntry();
+    }
+    setMode('train', false, 'none');
+    showTrainView('session', kind);
+  };
+
   /**
    * The puzzle trainer is its own chunk, imported the first time a session starts; its
    * dataset worker (the 20,000 bundled puzzles) starts then too. Neither is in the main bundle.
@@ -1114,8 +1225,7 @@ export function mountAppShell(container: HTMLElement): {
    * (due reviews, then my mistakes, then rated puzzles).
    */
   const openPuzzles = (mode: PuzzleMode | null): Promise<PuzzleTrainer> => {
-    setMode('train', false);
-    showTrainView('session', 'puzzles');
+    enterTrainSession('puzzles');
     const run = puzzleStart.then(async () => {
       const trainer = await loadTrainer();
       if (mode) {
@@ -1226,22 +1336,19 @@ export function mountAppShell(container: HTMLElement): {
     }),
   );
   const openRepertoire = async (): Promise<RepertoireTrainer> => {
-    setMode('train', false);
-    showTrainView('session', 'repertoire');
+    enterTrainSession('repertoire');
     const trainer = await loadRepertoire();
     await trainer.ready();
     return trainer;
   };
   const openEndgames = async (): Promise<EndgameTrainer> => {
-    setMode('train', false);
-    showTrainView('session', 'endgames');
+    enterTrainSession('endgames');
     const trainer = await loadEndgames();
     if (!trainer.getEntry()) await trainer.start();
     return trainer;
   };
   const openVisualization = async (): Promise<VisualizationTrainer> => {
-    setMode('train', false);
-    showTrainView('session', 'visualization');
+    enterTrainSession('visualization');
     return loadVisualization();
   };
   /** A Today card or Start training: the trainer opens on what is due in it. */
@@ -1251,8 +1358,13 @@ export function mountAppShell(container: HTMLElement): {
     else await (await openVisualization()).openDue();
   };
   const startTraining = async (): Promise<void> => {
+    // The session's entry now, inside the tap; the trainer is chosen once the plan is read
+    pushTrainSessionEntry();
     const plan = await planTraining();
-    if (!plan) return;
+    if (!plan) {
+      if (trainView === 'hub') showTrainView('hub');
+      return;
+    }
     const target = plan.target;
     if (target.trainer === 'puzzles') await openPuzzles(target.mode);
     else await startDrill(target.trainer === 'endgames' ? 'endgame' : target.trainer);
@@ -1272,11 +1384,8 @@ export function mountAppShell(container: HTMLElement): {
         showTrainView('hub');
         return;
       }
-      setMode(mode, false);
-      // Keep the address in step, so a reload or a shared link opens the same place
-      if (modeFromLocation('', window.location.hash) !== mode) {
-        history.replaceState(history.state, '', `${window.location.pathname}${window.location.search}#${mode}`);
-      }
+      // (the tab's entry carries its #hash, so a reload or a shared link opens the same place)
+      setMode(mode, false, 'tab');
     });
   }
   trainRootEl.querySelector('[data-testid="btn-train-start"]')?.addEventListener('click', () => void startTraining());
@@ -1286,10 +1395,19 @@ export function mountAppShell(container: HTMLElement): {
    * Opens a Games list game on the analysis board: with its saved review if it was reviewed on this device; otherwise
    * with its numbers from a review made in advance, if any, and "Review this game".
    */
-  const openLibraryGame = async (record: StoredGameRecord): Promise<boolean> => {
+  const openLibraryGame = async (
+    source: StoredGameRecord | (() => Promise<StoredGameRecord | undefined>),
+  ): Promise<boolean> => {
     if (!library) return false;
+    // Review's entry goes in now, inside the tap (Chrome skips entries pushed without a gesture); the screen follows
+    const level = currentMode === 'review' ? null : recordModeChange('review', 'sub');
+    const record = typeof source === 'function' ? await source() : source;
+    if (!record) {
+      level?.closedByUi();
+      return false;
+    }
     const saved = hasSavedReview(record) ? await library.getReview(record.id) : undefined;
-    setMode('review', false);
+    setMode('review', false, 'none');
     openingGame = true;
     const ok = analysisController.importPgn(record.pgn);
     openingGame = false;
@@ -1458,9 +1576,15 @@ export function mountAppShell(container: HTMLElement): {
       getLanding: () => landing,
       onSkip: () => {
         setLanding('skipped');
-        setMode('play', false);
-        if (window.location.hash === '#story') {
-          history.replaceState(null, '', window.location.pathname + window.location.search);
+        if (backStack && backStack.depth() === 0 && currentMode === startMode) {
+          // Skipped on the screen the app opened on: Play becomes that screen, and #story leaves the address
+          startMode = 'play';
+          setMode('play', false, 'none');
+          if (window.location.hash === '#story') {
+            backStack.setBaseUrl(window.location.pathname + window.location.search);
+          }
+        } else {
+          setMode('play', false, 'tab');
         }
       },
       onContinue: () => {
@@ -1468,10 +1592,7 @@ export function mountAppShell(container: HTMLElement): {
       },
       onStartImport: () => runStoryImport(),
       // The same path as a row of the Games list: the stored numbers at once, plus "Review this game"
-      onOpenGame: async (id) => {
-        const record = await lib.get(id);
-        return record ? openLibraryGame(record) : false;
-      },
+      onOpenGame: (id) => openLibraryGame(() => lib.get(id)),
       getPersonal: () => ({ intro: profile.get().story?.intro, closing: profile.get().story?.closing }),
       onRendered: markSeenIfDue,
     });
@@ -1522,8 +1643,8 @@ export function mountAppShell(container: HTMLElement): {
       library: lib,
       getPuzzleRating: () => insightPuzzleStore.getRating(),
       onOpenPosition: (gameId, ply) => {
-        void lib.get(gameId).then(async (record) => {
-          if (!record || !(await openLibraryGame(record))) return;
+        void openLibraryGame(() => lib.get(gameId)).then((ok) => {
+          if (!ok) return;
           const node = analysisController.getGameTree().getMainLine()[ply - 1];
           if (node) analysisController.goToNode(node.id);
         });
@@ -1555,10 +1676,7 @@ export function mountAppShell(container: HTMLElement): {
       gamesList: list,
       queue,
       bridge,
-      openGame: async (id) => {
-        const record = await lib.get(id);
-        return record ? openLibraryGame(record) : false;
-      },
+      openGame: (id) => openLibraryGame(() => lib.get(id)),
       getOpenGameId: () => openGameId,
     };
     window.__wizardChessLibrary = api;
@@ -1907,13 +2025,20 @@ export function mountAppShell(container: HTMLElement): {
 
   if (typeof window !== 'undefined') {
     const requested = modeFromLocation(window.location.search, window.location.hash);
-    if (requested) setMode(requested, false);
-    else if (!restoringGame && landingScreen(landing) !== 'play') setMode('games', false);
-    // A typed or followed #link switches destination without a reload
-    window.addEventListener('hashchange', () => {
-      const mode = modeFromLocation('', window.location.hash);
-      if (mode) setMode(mode, false);
-      if (window.location.hash === '#story') gamesTabs?.select('story');
+    if (requested) setMode(requested, false, 'none');
+    else if (!restoringGame && landingScreen(landing) !== 'play') setMode('games', false, 'none');
+    startMode = currentMode;
+    // A typed or followed #link switches destination without a reload. The back stack reports it (its popstate, with
+    // no state of the app's), after any pop of the app's own that was on its way; back from it returns to where the app
+    // was. Back and forward through the app's own entries change the hash too, and are the stack's alone.
+    backStack?.onLink((url) => {
+      const hash = new URL(url).hash;
+      const mode = modeFromLocation('', hash);
+      if (!mode) return null;
+      const from = snapshotScreen();
+      setMode(mode, false, 'none');
+      if (hash === '#story') gamesTabs?.select('story');
+      return { onBack: () => restoreScreen(from) };
     });
   }
 

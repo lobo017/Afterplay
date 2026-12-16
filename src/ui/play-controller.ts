@@ -55,6 +55,7 @@ import { bindChoiceGroups, chipsHtml, segmentedHtml, setChoice, switchRowHtml } 
 import { tapWordLower } from './pointer-words';
 import { phoneLayoutQuery, scrollPageToTopOnPhone } from './phone-layout';
 import { clearLiveGame, saveEndedGame, saveLiveGame, type LiveGameRecord } from './live-game';
+import { LayerSlot } from './back-stack';
 
 export interface HintUsageRecord {
   ply: number;
@@ -177,6 +178,14 @@ export interface PlayControllerOptions {
   /** A game ended (mate, draw, resignation or flag): its PGN, for the game library. */
   onGameFinished?: (game: FinishedPlayGame) => void;
   /**
+   * The player's own input has just made the game run: the move that starts it (or ends a pause), the Resume tap, or
+   * Play when the bot moves first. Called from inside that input's handler, before it returns, and from nowhere else
+   * (not from a restore, a timer or a state change), so the app can push its back guard with the gesture.
+   */
+  onUserStartsRunning?: () => void;
+  /** The game may have stopped running: it ended, paused, was taken back to its start, or a new one replaced it. */
+  onRunningStops?: () => void;
+  /**
    * Where the game in progress is kept between visits (live-game.ts; the app passes localStorage). Absent: nothing is
    * kept, and nothing is restored.
    */
@@ -264,6 +273,15 @@ export class PlayController {
   private resignConfirmOpen = false;
   private gameStartedAt = Date.now();
   private readonly onGameFinished: ((game: FinishedPlayGame) => void) | undefined;
+  private readonly onUserStartsRunning: (() => void) | undefined;
+  private readonly onRunningStops: (() => void) | undefined;
+  /**
+   * History entries while they are open (ui/back-stack.ts): back on the resign confirm or on "End your current game?"
+   * means Keep playing, and back on the New game card over a running game means Back to game.
+   */
+  private readonly resignLayer = new LayerSlot('resign-confirm', () => this.closeResignConfirm());
+  private readonly endGameLayer = new LayerSlot('new-game-confirm', () => this.showPanelView('game'));
+  private readonly setupLayer = new LayerSlot('new-game-setup', () => this.showPanelView('game'));
   private gameResult: GameTermination = '*';
   private gameStatusText = 'White to move';
   private isBotThinking = false;
@@ -332,6 +350,8 @@ export class PlayController {
     this.onAnalyzeGame = options.onAnalyzeGame;
     this.onReviewGame = options.onReviewGame;
     this.onGameFinished = options.onGameFinished;
+    this.onUserStartsRunning = options.onUserStartsRunning;
+    this.onRunningStops = options.onRunningStops;
     this.liveStorage = options.liveGameStorage ?? null;
     if (options.botEngine) {
       this.botEngine = options.botEngine;
@@ -614,7 +634,10 @@ export class PlayController {
       buttonTestId: 'btn-resume-game',
       buttonText: 'Resume',
       buttonLabel: 'Resume the game',
-      onAction: () => this.resumeGame(),
+      onAction: () => {
+        this.resumeGame();
+        if (this.isGameRunning()) this.onUserStartsRunning?.();
+      },
     });
     this.pausedChip.setText('Paused');
     this.pausedChip.setPlacement('replace');
@@ -733,6 +756,7 @@ export class PlayController {
       el.hidden = el.dataset.view !== view;
     }
     this.hideEndGameConfirm();
+    this.setupLayer.sync(view === 'setup' && this.isGameInProgress());
     this.renderNewGameCard();
   }
 
@@ -928,6 +952,7 @@ export class PlayController {
     const play = this.container.querySelector<HTMLElement>('[data-testid="btn-new-game"]');
     if (confirm) confirm.hidden = true;
     if (play) play.hidden = false;
+    this.endGameLayer.sync(false);
   }
 
   /**
@@ -945,18 +970,29 @@ export class PlayController {
     const play = this.container.querySelector<HTMLElement>('[data-testid="btn-new-game"]');
     if (confirm) confirm.hidden = false;
     if (play) play.hidden = true;
+    this.endGameLayer.sync(true);
     this.container.querySelector<HTMLElement>('[data-testid="btn-new-game-keep"]')?.focus();
+  }
+
+  /** After Play (or "End it and play"): a game that has just started with the bot to move runs from this tap. */
+  private noteStartedByUser(): void {
+    const started = this.panelView === 'game' && !this.gameOver && this.plyHistory.length === 0;
+    if (started && this.adapter.turn() !== this.playerColor) this.onUserStartsRunning?.();
   }
 
   private bindUiControls(): void {
     const q = <T extends HTMLElement>(id: string) => this.container.querySelector(`[data-testid="${id}"]`) as T;
 
     // New game card: every change only updates the pending choices
-    q<HTMLButtonElement>('btn-new-game').addEventListener('click', () => this.requestNewGame());
+    q<HTMLButtonElement>('btn-new-game').addEventListener('click', () => {
+      this.requestNewGame();
+      this.noteStartedByUser();
+    });
     q<HTMLButtonElement>('btn-new-game-keep').addEventListener('click', () => this.showPanelView('game'));
-    q<HTMLButtonElement>('btn-new-game-end').addEventListener('click', () =>
-      this.startNewGame(this.pendingStartOptions),
-    );
+    q<HTMLButtonElement>('btn-new-game-end').addEventListener('click', () => {
+      this.startNewGame(this.pendingStartOptions);
+      this.noteStartedByUser();
+    });
     q<HTMLButtonElement>('btn-back-to-game').addEventListener('click', () => this.showPanelView('game'));
 
     // The resign confirm: Keep playing or Escape closes it, Resign ends the game
@@ -1272,6 +1308,8 @@ export class PlayController {
     } else {
       this.restartInfiniteAnalysisIfEnabled();
     }
+    // The game before (if any) no longer runs; this one runs from my first move, or from the tap that started it
+    this.onRunningStops?.();
   }
 
   // --- The game kept on this device (live-game.ts): saved after every change, restored paused ---------------------
@@ -1390,6 +1428,7 @@ export class PlayController {
     this.updateAllHud();
     this.pausedChip.setVisible(true);
     this.renderPremoveChip();
+    this.onRunningStops?.();
   }
 
   /**
@@ -1505,6 +1544,7 @@ export class PlayController {
       return false;
     }
 
+    const wasRunning = this.isGameRunning();
     // My move ends a pause: the clock path below starts the bot's clock (nothing was charged while it stood still)
     if (this.paused) this.endPause();
     this.applyExecutedMove(executed, wasDragged);
@@ -1512,6 +1552,8 @@ export class PlayController {
     if (!this.gameOver && this.adapter.turn() !== this.playerColor) {
       void this.triggerBotMove();
     }
+    // (called from the board's pointer, key or confirm handler: the move is the player's own input)
+    if (!wasRunning && this.isGameRunning()) this.onUserStartsRunning?.();
 
     return true;
   }
@@ -1782,6 +1824,7 @@ export class PlayController {
     }
     this.updateAllHud();
     this.restartInfiniteAnalysisIfEnabled();
+    if (this.plyHistory.length === 0) this.onRunningStops?.();
     return true;
   }
 
@@ -1966,6 +2009,7 @@ export class PlayController {
   private notifyGameFinished(): void {
     // A game that ends while paused (a resignation from the menu) is no longer paused
     this.endPause();
+    this.onRunningStops?.();
     if ((!this.onGameFinished && !this.liveStorage) || this.gameTree.getMainLine().length === 0) return;
     const config = TIME_CONTROL_PRESETS[this.timeControlId];
     const bot = this.botName();
@@ -2228,6 +2272,7 @@ export class PlayController {
     if (over) over.hidden = !this.gameOver;
     if (actions) actions.hidden = this.gameOver || this.resignConfirmOpen;
     this.resignConfirmEl.hidden = !this.resignConfirmOpen;
+    this.resignLayer.sync(this.resignConfirmOpen);
     // Focus in a confirm that the game's end just hid moves to the row that replaced it, not to the page
     if (confirmHadFocus && this.gameOver) {
       this.container.querySelector<HTMLElement>('[data-testid="btn-review-game"]')?.focus({ preventScroll: true });

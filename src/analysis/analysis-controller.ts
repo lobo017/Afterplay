@@ -38,6 +38,7 @@ import { Sheet } from '../ui/components/sheet';
 import { Tabs, tabListHtml, tabPanelAttrs } from '../ui/components/tabs';
 import { detectOpponentThreat, type ThreatDetectionResult } from './threat-detector';
 import { tapWordLower } from '../ui/pointer-words';
+import { LayerSlot } from '../ui/back-stack';
 
 export type NavAnimationMode = 'off' | 'fast' | 'normal';
 
@@ -122,6 +123,8 @@ export class AnalysisController {
   private showBestMoveArrow: boolean;
   private showThreatArrow: boolean;
   private editorVisible = false;
+  /** The position editor is a sub-screen of Review: back closes it, as Done does (ui/back-stack.ts). */
+  private readonly editorLayer = new LayerSlot('position-editor', () => this.setEditorVisible(false));
   private navAnimation: NavAnimationMode;
   private readonly settings: AppSettingsStore | null;
   private unsubscribeSettings: (() => void) | null = null;
@@ -870,6 +873,7 @@ export class AnalysisController {
 
   public setEditorVisible(visible: boolean): void {
     this.editorVisible = visible;
+    this.editorLayer.sync(visible);
     this.syncMoveBadge();
     const shell = this.container.querySelector<HTMLElement>('[data-testid="review-shell"]');
     shell?.setAttribute('data-view', visible ? 'editor' : 'tabs');

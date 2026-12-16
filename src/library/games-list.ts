@@ -28,6 +28,7 @@ import type { ReviewQueue } from './review-queue';
 import { TIME_CLASSES } from '../story/stats';
 import { CLASS_LABEL } from '../story/text';
 import { icon } from '../ui/components/icons';
+import { LayerSlot } from '../ui/back-stack';
 import { Menu } from '../ui/components/menu';
 
 export interface GamesListOptions {
@@ -137,6 +138,9 @@ export class GamesList {
     captureDetail: HTMLElement;
   };
   private importMenu!: Menu;
+  /** The paste panel and the delete confirm each hold a history entry while open: back closes them (ui/back-stack.ts). */
+  private readonly pasteLayer = new LayerSlot('games-paste', () => this.setPasteOpen(false));
+  private readonly deleteLayer = new LayerSlot('games-delete', () => this.endDeleteConfirm());
 
   constructor(private readonly options: GamesListOptions) {
     this.root = document.createElement('section');
@@ -250,7 +254,7 @@ export class GamesList {
     // Import: paste or open a file (and drop files anywhere on the list)
     const pasteToggle = (): void => {
       const open = this.els.pastePanel.hidden;
-      this.els.pastePanel.hidden = !open;
+      this.setPasteOpen(open);
       if (open) this.els.pasteText.focus();
     };
     this.importMenu = new Menu(
@@ -312,13 +316,13 @@ export class GamesList {
     };
 
     q<HTMLButtonElement>('btn-games-paste-cancel').addEventListener('click', () => {
-      this.els.pastePanel.hidden = true;
+      this.setPasteOpen(false);
     });
     q<HTMLButtonElement>('btn-games-paste-import').addEventListener('click', () => {
       void this.importText(this.els.pasteText.value).then((ok) => {
         if (ok) {
           this.els.pasteText.value = '';
-          this.els.pastePanel.hidden = true;
+          this.setPasteOpen(false);
         }
       });
     });
@@ -371,6 +375,7 @@ export class GamesList {
       if (n === 0) return;
       this.els.delConfirm.hidden = false;
       this.els.del.hidden = true;
+      this.deleteLayer.sync(true);
       q('games-delete-question').textContent = `Delete ${n} game${n === 1 ? '' : 's'} and their reviews?`;
     });
     q<HTMLButtonElement>('btn-games-delete-no').addEventListener('click', () => this.endDeleteConfirm());
@@ -474,6 +479,12 @@ export class GamesList {
   private endDeleteConfirm(): void {
     this.els.delConfirm.hidden = true;
     this.els.del.hidden = false;
+    this.deleteLayer.sync(false);
+  }
+
+  private setPasteOpen(open: boolean): void {
+    this.els.pastePanel.hidden = !open;
+    this.pasteLayer.sync(open);
   }
 
   /** Sets the filters from outside (an insight's data point opens the games behind it). */

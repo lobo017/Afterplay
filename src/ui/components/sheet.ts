@@ -1,3 +1,4 @@
+import { LayerSlot } from '../back-stack';
 import { closeButtonHtml } from './popup';
 
 export interface SheetOptions {
@@ -52,6 +53,8 @@ export class Sheet {
   private readonly root: HTMLElement;
   private readonly panel: HTMLElement;
   private returnFocus: HTMLElement | null = null;
+  /** Its history entry while open: back closes it (ui/back-stack.ts). */
+  private readonly backLayer: LayerSlot;
 
   constructor(
     parent: HTMLElement,
@@ -75,6 +78,7 @@ export class Sheet {
     this.root.querySelector('.wc-sheet-backdrop')?.addEventListener('click', () => this.close());
     this.root.querySelector(`[data-testid="${options.testId}-close"]`)?.addEventListener('click', () => this.close());
     this.root.addEventListener('keydown', this.handleKeyDown);
+    this.backLayer = new LayerSlot(options.testId, () => this.close());
     trackPresses();
   }
 
@@ -90,6 +94,7 @@ export class Sheet {
     // Escape closes it even when focus has left it (e.g. a button inside was just hidden)
     document.addEventListener('keydown', this.handleDocumentKeyDown);
     (this.panel.querySelector(FOCUSABLE) as HTMLElement | null)?.focus();
+    this.backLayer.sync(true);
     this.options.onToggle?.(true);
   }
 
@@ -100,6 +105,7 @@ export class Sheet {
     document.removeEventListener('keydown', this.handleDocumentKeyDown);
     this.returnFocus?.focus();
     this.returnFocus = null;
+    this.backLayer.sync(false);
     this.options.onToggle?.(false);
   }
 
