@@ -504,11 +504,49 @@ test.describe('Story: Open this game', () => {
     await expect(opener(page, 'bestGame')).toBeVisible();
     await expect(page.getByTestId('story-value-bestGame')).toHaveText('92.0%');
 
+    // The Story recounts on its own schedule: after a history loads, one more count is still due up to 2 s after the
+    // last batch (RECOUNT_INTERVAL_MS), and when it lands after the delete it correctly shows the next game's button.
+    // The old test took the moment between the delete and that count for granted (webkit-iphone, about 1 run in 8:
+    // "6 buttons, 5 expected", or "1 bestGame button, 0 expected"; round 2 item 6 (e)). So the library's full reads, which
+    // are what a count waits for, are held across the delete: once no read is in flight, new ones wait until released.
+    // Nothing is slowed down or skipped: the held count runs, after the delete, as soon as the test lets it.
+    await page.evaluate(() => {
+      const lib = window.__wizardChessLibrary!.library;
+      const read = lib.list.bind(lib);
+      const hold = { on: false, inFlight: 0, waiting: [] as (() => void)[] };
+      (window as unknown as { __readHold: typeof hold }).__readHold = hold;
+      lib.list = async (...args: Parameters<typeof read>) => {
+        while (hold.on) await new Promise<void>((resolve) => hold.waiting.push(resolve));
+        hold.inFlight++;
+        try {
+          return await read(...args);
+        } finally {
+          hold.inFlight--;
+        }
+      };
+    });
+    await expect
+      .poll(() =>
+        page.evaluate(() => {
+          // One step in the page, so no read can start between the check and the hold
+          const hold = (window as unknown as { __readHold: { on: boolean; inFlight: number } }).__readHold;
+          if (hold.inFlight > 0) return false;
+          hold.on = true;
+          return true;
+        }),
+      )
+      .toBe(true);
+
     // The game is deleted while the Story is on screen: its button goes, the other five stay
     await page.evaluate((id) => window.__wizardChessLibrary!.library.deleteGames([id]), games[MOST_ACCURATE]!.id);
     await expect(opener(page, 'bestGame')).toHaveCount(0);
     await expect(page.locator('[data-story-open]')).toHaveCount(OPENERS.length - 1);
     for (const o of OPENERS.filter((x) => x.key !== 'bestGame')) await expect(opener(page, o.key)).toHaveCount(1);
+    await page.evaluate(() => {
+      const hold = (window as unknown as { __readHold: { on: boolean; waiting: (() => void)[] } }).__readHold;
+      hold.on = false;
+      for (const resolve of hold.waiting.splice(0)) resolve();
+    });
 
     // The Story counts again when it is next shown: the most accurate game is now another one, with its button
     await page.getByTestId('games-tab-library').click();

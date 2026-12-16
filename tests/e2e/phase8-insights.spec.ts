@@ -419,7 +419,21 @@ test.describe('Insights: quarters from games reviewed in advance', () => {
     await expectQuarterList(page, q2.from, q2.to, 12);
 
     // From the keyboard: Enter on a point of the other chart opens its quarter (2025 Q4)
+    // Showing the Insights tab again reads the library and redraws every chart (the nodes are replaced, a focused point
+    // loses its focus to the page). Focus a point only after that redraw: the old test focused it at once, and in about
+    // 1 of 4 webkit-iphone runs the redraw came after the focus, so Enter went to the page (round 2 item 6 (c))
+    const redrawn = page.evaluate(
+      () =>
+        new Promise<void>((resolve) => {
+          const observer = new MutationObserver(() => {
+            observer.disconnect();
+            resolve();
+          });
+          observer.observe(document.querySelector('[data-testid="insights"]')!, { childList: true, subtree: true });
+        }),
+    );
     await page.getByTestId('games-tab-insights').click();
+    await redrawn;
     const q4 = expectedQuarter(SIX, 3, 12);
     await points(page, 'chart-errors-time').nth(3).focus();
     await page.keyboard.press('Enter');

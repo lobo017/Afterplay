@@ -77,6 +77,27 @@ async function dropFiles(page: Page, files: Array<{ name: string; text: string }
 const opponents = (page: Page) =>
   page.getByTestId('games-row-opponent').locator('.wc-games-opp-name').allTextContents();
 
+/** The position with the side to move passed: the other side to move, no en passant square, one more half-move. */
+function nullMoveFen(fen: string): string {
+  const [placement, side, castling, , halfmove, fullmove] = fen.split(' ') as [
+    string,
+    string,
+    string,
+    string,
+    string,
+    string,
+  ];
+  const next = side === 'w' ? 'b' : 'w';
+  return [
+    placement,
+    next,
+    castling,
+    '-',
+    String(Number(halfmove) + 1),
+    side === 'b' ? String(Number(fullmove) + 1) : fullmove,
+  ].join(' ');
+}
+
 test.describe('Phase 5b — Games list (no extension)', () => {
   // Dates are shown in the viewer's time zone: fixed here so the expected text doesn't depend on the machine
   test.use({ timezoneId: 'UTC' });
@@ -235,14 +256,24 @@ test.describe('Phase 5b — Games list (no extension)', () => {
     expect(stored.review?.review.moves).toHaveLength(6);
     expect(stored.review?.review.complete).toBe(true);
 
-    // Opening it shows the stored review; the engine is not asked to review anything (on a phone the review engine is
-    // also the live one, so live analysis of the position shown is not counted)
+    // Opening it shows the stored review; the engine is not asked to review anything. On a phone the review engine is
+    // also the live one (iPhone and Android profiles), so two things it runs for the position shown are not reviews and
+    // are not counted: the live analysis (priority 'live'), and the threat-arrow search, which the live search's end
+    // starts as a one-line, background search of the position with the side to move passed (round 2 item 6 (b): it
+    // reached the counter whenever the live search finished in time, as on fast macOS runners). Every request is
+    // recorded; what counts is decided below, from the position shown.
     await page.evaluate(() => {
       const engine = window.__wizardChessReview!.getEngine();
       const original = engine.analyze.bind(engine);
-      (window as unknown as { __analyzeCalls: number }).__analyzeCalls = 0;
+      const w = window as unknown as { __analyzeRequests: { fen: string; priority: string; multipv: number }[] };
+      w.__analyzeRequests = [];
       engine.analyze = (...args: Parameters<typeof original>) => {
-        if ((args[0].priority ?? 'live') !== 'live') (window as unknown as { __analyzeCalls: number }).__analyzeCalls++;
+        const request = args[0];
+        w.__analyzeRequests.push({
+          fen: request.fen ?? '',
+          priority: request.priority ?? 'live',
+          multipv: request.multipv ?? 1,
+        });
         return original(...args);
       };
     });
@@ -251,13 +282,21 @@ test.describe('Phase 5b — Games list (no extension)', () => {
     await expect(page.getByTestId('review-panel')).toHaveAttribute('data-state', 'done');
     await expect(page.getByTestId('review-progress-text')).toHaveText(/^Reviewed · Standard · /);
     const opened = await page.evaluate(() => ({
-      calls: (window as unknown as { __analyzeCalls: number }).__analyzeCalls,
+      requests: (window as unknown as { __analyzeRequests: { fen: string; priority: string; multipv: number }[] })
+        .__analyzeRequests,
+      shownFen: window.__wizardChessAnalysis!.controller.getGameTree().currentNode.fen,
       savedAt: window.__wizardChessReview!.panel.getSavedAt(),
       perspective: window.__wizardChessReview!.panel.getPerspective(),
       blunder: window.__wizardChessReview!.panel.getReview()!.moves.find((m) => m.san === 'Qxe5+')?.classification,
       openId: window.__wizardChessLibrary!.getOpenGameId(),
     }));
-    expect(opened.calls).toBe(0);
+    // Not a review: live analysis, and the threat search (background, one line, the shown position with the side to move
+    // passed: the other side to move, no en passant square, one more half-move). Anything else is a request to review.
+    const threatFen = nullMoveFen(opened.shownFen);
+    const reviewRequests = opened.requests.filter(
+      (r) => r.priority !== 'live' && !(r.priority === 'background' && r.multipv === 1 && r.fen === threatFen),
+    );
+    expect(reviewRequests).toEqual([]);
     expect(opened.savedAt).toBe(stored.review!.savedAt);
     // "Review as" defaults to my side: hikaru (my Chess.com username) is Black
     expect(opened.perspective).toBe('b');

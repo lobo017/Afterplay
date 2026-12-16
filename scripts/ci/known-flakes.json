@@ -2,13 +2,6 @@
   "about": "Known flaky e2e tests, from docs/PROGRESS.md (Known issues). A failure here counts as a known flake only if the same test passed in the other run of its project in the same gate; the job stays red and the verdict is 'only known flakes; owner's call'. A test matches by file and project (chromium, webkit, webkit-iphone or chromium-android), and by line or title fragment (lines move as specs change).",
   "flakes": [
     {
-      "file": "phase8-insights.spec.ts",
-      "line": 375,
-      "titleIncludes": "wide: the header, the old cards, the numbers the test computes",
-      "projects": ["chromium", "webkit", "webkit-iphone"],
-      "note": "the games-tab-library aria-selected message; gate 11 had it in 1 of 2 webkit-iphone runs; gate run 49542514514 (f7004b9) had it in chromium run 2, so it now fails on all engines; to be fixed in audit round 2, item 6 (c)"
-    },
-    {
       "file": "phase5-review.spec.ts",
       "line": 813,
       "projects": ["webkit-iphone"],
