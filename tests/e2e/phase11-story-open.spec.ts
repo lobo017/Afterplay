@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { expect, test, type Locator, type Page, type Route } from '@playwright/test';
+import { isAndroidProject } from './helpers/device';
 import { SITE_URL } from './helpers/site';
 
 // The Story's Brilliant and Great highlight card, and "Open this game" on every card that features one game. The sample
@@ -361,11 +362,43 @@ test.describe('Story: the Brilliant and Great highlight card', () => {
   }
 });
 
+// The same check at the two Android widths that the iPhone sizes do not cover (a Pixel 7 and the narrow common Android
+// width): they run on chromium-android only, where the gate has Roboto.
+const OPEN_SIZES = [
+  ...SIZES.map((size) => ({ ...size, android: false })),
+  { label: '412x839 (Android)', width: 412, height: 839, android: true },
+  { label: '360x740 (Android)', width: 360, height: 740, android: true },
+] as const;
+
 test.describe('Story: Open this game', () => {
-  for (const size of SIZES) {
+  test('the open buttons have the size meant for them (0.875rem), not the general Story button size', async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 375, height: 667 });
+    await openStory(page);
+    const sizes = await page
+      .locator('[data-story-open]')
+      .evaluateAll((els) => els.map((el) => getComputedStyle(el).fontSize));
+    expect(sizes).toHaveLength(OPENERS.length);
+    const root = await page.evaluate(() => parseFloat(getComputedStyle(document.documentElement).fontSize));
+    // The other Story buttons keep their own size (0.95rem)
+    const other = await page.evaluate(() => {
+      const el = document.createElement('button');
+      el.className = 'wc-btn wc-story-btn';
+      document.body.append(el);
+      const size = getComputedStyle(el).fontSize;
+      el.remove();
+      return size;
+    });
+    expect(parseFloat(other)).toBeCloseTo(root * 0.95, 1);
+    for (const size of sizes) expect(parseFloat(size)).toBeCloseTo(root * 0.875, 1);
+  });
+
+  for (const size of OPEN_SIZES) {
     test(`every card that features one game has a real button of 44 px with its game's name, readable at ${size.label}`, async ({
       page,
     }) => {
+      test.skip(size.android && !isAndroidProject(), 'an Android width: the chromium-android project');
       await page.setViewportSize({ width: size.width, height: size.height });
       await openStory(page);
       // Six buttons in all: none on a card about many games

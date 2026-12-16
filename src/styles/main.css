@@ -7304,8 +7304,9 @@ label.wc-setting-row {
 }
 
 /* Two buttons (Records) share the row on a 375 px phone: their words stay on one line, and the longer label gets the
-   wider button */
-.wc-story-open-btn {
+   wider button. Two classes: `.wc-story-btn` (the general Story button size) comes later in this file with the same
+   specificity and used to win, so the size meant for these buttons never applied. */
+.wc-story-btn.wc-story-open-btn {
   flex: 1 1 auto;
   padding-inline: 0.5rem;
   font-size: 0.875rem;
