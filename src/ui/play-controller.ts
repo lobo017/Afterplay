@@ -550,6 +550,7 @@ export class PlayController {
                         <input type="number" min="0.1" max="15" step="0.1" value="${(ng.maxThinkMs / 1000).toFixed(1)}" class="wc-select" data-testid="input-bot-max-delay" />
                       </label>
                     </div>
+                    <p class="wc-setting-hint wc-setting-hint-block" data-testid="think-hint">In a timed game the bot also paces itself by its clock, so it can answer sooner than this minimum.</p>
                     ${switchRowHtml('toggle-takebacks', 'Allow takebacks', ng.takebacks)}
                   </div>
                 </details>

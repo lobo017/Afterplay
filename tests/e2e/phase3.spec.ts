@@ -366,10 +366,19 @@ test.describe('Phase 3 — 2D Board, Play Mode vs Bot & Legacy Bug Regression Su
     await expect(minInput).toBeVisible();
     await expect(maxInput).toBeVisible();
 
+    // In a timed game the bot's clock-based pacing can take its think time below the minimum (by design: 630 ms at best
+    // for 0.7-1.4 s, 453 ms once its clock is under 5 minutes), so the setting says so
+    await expect(page.getByTestId('think-hint')).toHaveText(
+      'In a timed game the bot also paces itself by its clock, so it can answer sooner than this minimum.',
+    );
+
     await minInput.fill('0.7');
     await minInput.dispatchEvent('change');
     await maxInput.fill('1.4');
     await maxInput.dispatchEvent('change');
+    // An untimed game: the minimum is real there. The default, 5+3, is timed, and its pacing put the bot's think time
+    // at 563 ms in one run (gate run 49559907500), below the 700 this test asserts (round 2 item 6 (d))
+    await page.getByTestId('time-control-unlimited').click();
     // New-game choices apply when the game starts
     await page.getByTestId('btn-new-game').click();
 
